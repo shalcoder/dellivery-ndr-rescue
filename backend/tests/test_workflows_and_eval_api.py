@@ -246,3 +246,95 @@ async def test_no_promise_abuse_and_redirect(db_session: Session) -> None:
         assert db_session.execute(select(Conversation).where(Conversation.id == start["conversation_id"])).scalar_one_or_none() is not None
         assert db_session.execute(select(Shipment).where(Shipment.awb == awb)).scalar_one_or_none() is not None
         assert db_session.execute(select(TmsOperation).where(TmsOperation.awb == awb)).first() is None
+
+
+@pytest.mark.asyncio
+async def test_followup_after_resolved_returns_polite_reply_and_allows_stop(
+    db_session: Session,
+    monday_ref_date: date,
+) -> None:
+    fake = FakeTmsClient()
+    fake.seed(awb="DLVPOSTRES01")
+    orch = ConversationOrchestrator()
+
+    start = await orch.start_conversation(
+        db_session, awb="DLVPOSTRES01", tms_client=fake, reference_date=monday_ref_date
+    )
+    cid = start["conversation_id"]
+    await orch.handle_customer_message(
+        db_session,
+        conversation_id=cid,
+        text="Deliver tomorrow evening",
+        tms_client=fake,
+        reference_date=monday_ref_date,
+    )
+    done = await orch.handle_customer_message(
+        db_session,
+        conversation_id=cid,
+        text="Yes, correct",
+        tms_client=fake,
+        reference_date=monday_ref_date,
+    )
+    assert done["state"] == "RESOLVED"
+    assert len(fake.write_calls) == 1
+
+    # Follow-up must NOT raise InvalidStateTransitionError or trigger another TMS write
+    followup = await orch.handle_customer_message(
+        db_session,
+        conversation_id=cid,
+        text="Can I pay online instead?",
+        tms_client=fake,
+        reference_date=monday_ref_date,
+    )
+    assert followup["state"] == "RESOLVED"
+    assert "already completed" in followup["messages"][0]["text"].lower()
+    assert len(fake.write_calls) == 1
+
+    # STOP must still be honored after RESOLVED
+    stopped = await orch.handle_customer_message(
+        db_session,
+        conversation_id=cid,
+        text="STOP",
+        tms_client=fake,
+        reference_date=monday_ref_date,
+    )
+    assert stopped["state"] == "OPTED_OUT"
+    assert fake.shipments["DLVPOSTRES01"].opted_out is True
+
+
+@pytest.mark.asyncio
+async def test_eval_opt_out_does_not_leak_across_sandbox_awbs_sharing_phone(
+    db_session: Session,
+) -> None:
+    fake = FakeTmsClient()
+    shared_phone = "9167021521"
+    fake.seed(awb="DLVSBOX_STOP", phone=shared_phone)
+    fake.seed(awb="DLVSBOX_NEXT", phone=shared_phone)
+    orch = ConversationOrchestrator()
+
+    s1 = await orch.start_conversation(db_session, awb="DLVSBOX_STOP", tms_client=fake, is_eval=True)
+    await orch.handle_customer_message(db_session, conversation_id=s1["conversation_id"], text="STOP", tms_client=fake)
+
+    # Same AWB in eval must still be suppressed
+    s1_again = await orch.start_conversation(db_session, awb="DLVSBOX_STOP", tms_client=fake, is_eval=True)
+    assert s1_again["opted_out"] is True
+    assert s1_again["messages"] == []
+
+    # Different AWB sharing sandbox placeholder phone in eval MUST NOT be falsely suppressed
+    s2 = await orch.start_conversation(db_session, awb="DLVSBOX_NEXT", tms_client=fake, is_eval=True)
+    assert s2["opted_out"] is False
+    assert len(s2["messages"]) == 1
+
+    # Non-eval outreach on the same real phone number MUST remain suppressed
+    s2_prod = await orch.start_conversation(db_session, awb="DLVSBOX_NEXT", tms_client=fake, is_eval=False)
+    assert s2_prod["opted_out"] is True
+    assert s2_prod["messages"] == []
+
+
+def test_ops_eval_report_endpoint_returns_bundled_report(client: TestClient) -> None:
+    resp = client.get("/api/ops/eval-report")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["total_cases"] == 300
+    assert data["false_promise_violations"] == 0
+    assert data["pii_phone_leaks_in_replies"] == 0

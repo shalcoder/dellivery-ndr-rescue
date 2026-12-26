@@ -292,3 +292,15 @@ def cancelled_pending_action_text(language: str) -> str:
     if lg == "ta":
         return "சரி, அதை சேமிக்கவில்லை. தயவுசெய்து புதிய டெலிவரி நேரம், முகவரி அல்லது விருப்பத்தை தெரிவிக்கவும்."
     return "Okay, I did not save that change. Please share the delivery slot, updated address, or option you prefer."
+
+
+def already_resolved_text(language: str, awb: str, outcome: str | None) -> str:
+    lg = _lang(language)
+    label = (outcome or "completed").replace("_", " ")
+    if lg == "hi":
+        return f"ऑर्डर {awb} के लिए आपका अनुरोध पहले ही पूरा हो चुका है ({label})। अतिरिक्त सहायता के लिए कृपया हमारी ऑपरेशंस टीम से संपर्क करें।"
+    if lg == "hinglish":
+        return f"Order {awb} ke liye aapka request pehle hi complete ho chuka hai ({label}). Extra madad ke liye hamari operations team se sampark karein."
+    if lg == "ta":
+        return f"ஆர்டர் {awb} க்கான உங்கள் கோரிக்கை ஏற்கனவே முடிந்துவிட்டது ({label}). கூடுதல் உதவிக்கு எங்கள் செயல்பாட்டுக் குழுவைத் தொடர்பு கொள்ளவும்."
+    return f"Your request for shipment {awb} is already completed ({label}). If you need further changes, please contact our operations desk."

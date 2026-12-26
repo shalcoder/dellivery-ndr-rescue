@@ -33,10 +33,20 @@ def _new_conversation_id() -> str:
     return f"conv_{uuid.uuid4().hex[:12]}"
 
 
-def _is_phone_or_awb_opted_out(db: Session, awb: str, phone_hash: str | None) -> bool:
+def _is_phone_or_awb_opted_out(
+    db: Session,
+    awb: str,
+    phone_hash: str | None,
+    *,
+    include_phone: bool = True,
+) -> bool:
     if db.execute(select(OptOut.id).where(OptOut.awb == awb)).first() is not None:
         return True
-    if phone_hash and db.execute(select(OptOut.id).where(OptOut.phone_hash == phone_hash)).first() is not None:
+    if (
+        include_phone
+        and phone_hash
+        and db.execute(select(OptOut.id).where(OptOut.phone_hash == phone_hash)).first() is not None
+    ):
         return True
     return False
 
@@ -168,9 +178,14 @@ class ConversationOrchestrator:
             tms_key_enc=key_enc,
         )
 
-        # Check persisted opt-out (both TMS flag and local opt-out table)
+        # Check persisted opt-out (TMS flag + local AWB opt-out always; global phone_hash for non-eval traffic).
+        # The TMS sandbox reuses a single placeholder phone on every POST /v1/sandbox/ndr shipment,
+        # so eval runs scope local opt-out suppression to the AWB + authoritative TMS opted_out flag.
         is_opted_out = bool(shipment.opted_out) or _is_phone_or_awb_opted_out(
-            db, awb, shipment.customer_phone_hash
+            db,
+            awb,
+            shipment.customer_phone_hash,
+            include_phone=not is_eval,
         )
 
         lang = shipment.preferred_language if shipment.preferred_language in tpl.LANG_SET else "en"
@@ -289,6 +304,29 @@ class ConversationOrchestrator:
         # Rule 3: STOP / opt-out ALWAYS wins and executes immediately on TMS
         if parsed.intent == "opt_out":
             replies = await self._handle_opt_out(db, client, conv, shipment, corr_id)
+        # Rule 3.5: Already resolved/closed conversations respond politely without illegal transitions or TMS writes
+        elif conv.state in (
+            ConversationState.RESOLVED.value,
+            ConversationState.CLOSED_POLITELY.value,
+        ):
+            reply = tpl.already_resolved_text(lang, shipment.awb, conv.outcome)
+            msg = _record_message(
+                db,
+                conv.id,
+                "agent",
+                reply,
+                {"intent": "already_resolved", "state": conv.state},
+                language=lang,
+            )
+            _record_timeline(
+                db,
+                shipment.awb,
+                conv.id,
+                "agent",
+                "FOLLOWUP_AFTER_RESOLVED",
+                f"state={conv.state}, outcome={conv.outcome}",
+            )
+            replies.append(msg.text)
         # Rule 4: Abuse -> polite closure, no TMS mutation
         elif parsed.intent == "close_politely":
             _set_state(conv, ConversationState.CLOSED_POLITELY)

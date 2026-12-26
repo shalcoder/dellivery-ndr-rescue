@@ -349,6 +349,8 @@ export function OpsConsole({ onOpenChat, onToast }: OpsConsoleProps) {
             <div className="relative min-w-[200px] flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
+                id="ops-search"
+                name="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search AWB, brand, city..."
@@ -357,6 +359,8 @@ export function OpsConsole({ onOpenChat, onToast }: OpsConsoleProps) {
               />
             </div>
             <select
+              id="ops-filter-reason"
+              name="reason_code"
               value={reasonFilter}
               onChange={(e) => setReasonFilter(e.target.value)}
               aria-label="Filter by reason"
@@ -368,6 +372,8 @@ export function OpsConsole({ onOpenChat, onToast }: OpsConsoleProps) {
               ))}
             </select>
             <select
+              id="ops-filter-brand"
+              name="brand"
               value={brandFilter}
               onChange={(e) => setBrandFilter(e.target.value)}
               aria-label="Filter by brand"
@@ -379,6 +385,8 @@ export function OpsConsole({ onOpenChat, onToast }: OpsConsoleProps) {
               ))}
             </select>
             <select
+              id="ops-filter-outcome"
+              name="outcome"
               value={outcomeFilter}
               onChange={(e) => setOutcomeFilter(e.target.value)}
               aria-label="Filter by outcome"
@@ -393,6 +401,8 @@ export function OpsConsole({ onOpenChat, onToast }: OpsConsoleProps) {
               <option value="close_politely">Closed politely</option>
             </select>
             <select
+              id="ops-filter-state"
+              name="state"
               value={stateFilter}
               onChange={(e) => setStateFilter(e.target.value)}
               aria-label="Filter by state"

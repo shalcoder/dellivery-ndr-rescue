@@ -624,7 +624,11 @@ def receive_tms_webhook(payload: dict[str, Any], db: Session = Depends(get_db)) 
 
 @router.get("/ops/eval-report", dependencies=[Depends(_verify_ops_auth)])
 def get_eval_report() -> dict[str, Any]:
-    report_path = Path(__file__).resolve().parents[3] / "docs" / "eval_report.json"
-    if not report_path.exists():
-        raise HTTPException(status_code=404, detail="Evaluation report not yet generated")
-    return json.loads(report_path.read_text(encoding="utf-8"))
+    candidates = [
+        Path(__file__).resolve().parents[1] / "eval_harness" / "eval_report.json",
+        Path(__file__).resolve().parents[3] / "docs" / "eval_report.json",
+    ]
+    for report_path in candidates:
+        if report_path.exists():
+            return json.loads(report_path.read_text(encoding="utf-8"))
+    raise HTTPException(status_code=404, detail="Evaluation report not yet generated")

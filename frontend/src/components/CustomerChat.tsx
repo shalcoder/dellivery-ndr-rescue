@@ -177,6 +177,9 @@ export function CustomerChat({ initialConversationId, onToast }: CustomerChatPro
 
   const isLocked = Boolean(conv?.opted_out)
   const isHumanMode = Boolean(conv?.human_takeover)
+  const isTerminal = Boolean(
+    conv && (conv.state === 'RESOLVED' || conv.state === 'CLOSED_POLITELY'),
+  )
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -186,6 +189,8 @@ export function CustomerChat({ initialConversationId, onToast }: CustomerChatPro
           <h2 className="text-sm font-semibold text-foreground">Start Live Sandbox Chat</h2>
           <div className="mt-2 grid grid-cols-2 gap-2">
             <select
+              id="chat-new-reason"
+              name="reason_code"
               value={newReason}
               onChange={(e) => setNewReason(e.target.value)}
               aria-label="NDR reason"
@@ -196,6 +201,8 @@ export function CustomerChat({ initialConversationId, onToast }: CustomerChatPro
               ))}
             </select>
             <select
+              id="chat-new-language"
+              name="language"
               value={newLang}
               onChange={(e) => setNewLang(e.target.value)}
               aria-label="Conversation language"
@@ -507,6 +514,7 @@ export function CustomerChat({ initialConversationId, onToast }: CustomerChatPro
             <Button
               variant="outline"
               size="xs"
+              disabled={isTerminal || sending}
               onClick={() => setPanel(panel === 'slot' ? 'none' : 'slot')}
               className="rounded-full text-[11px]"
             >
@@ -515,6 +523,7 @@ export function CustomerChat({ initialConversationId, onToast }: CustomerChatPro
             <Button
               variant="outline"
               size="xs"
+              disabled={isTerminal || sending}
               onClick={() => setPanel(panel === 'address' ? 'none' : 'address')}
               className="rounded-full text-[11px]"
             >
@@ -523,6 +532,7 @@ export function CustomerChat({ initialConversationId, onToast }: CustomerChatPro
             <Button
               variant="outline"
               size="xs"
+              disabled={isTerminal || sending}
               onClick={() => void sendText('I did not have cash. Can I pay online instead?')}
               className="rounded-full text-[11px]"
             >
@@ -531,6 +541,7 @@ export function CustomerChat({ initialConversationId, onToast }: CustomerChatPro
             <Button
               variant="outline"
               size="xs"
+              disabled={isTerminal || sending}
               onClick={() => void sendText('I do not want it anymore, cancel it.')}
               className="rounded-full text-[11px]"
             >
@@ -539,6 +550,7 @@ export function CustomerChat({ initialConversationId, onToast }: CustomerChatPro
             <Button
               variant="outline"
               size="xs"
+              disabled={sending}
               onClick={() => void sendText('STOP')}
               className="ml-auto rounded-full border-rose-200 bg-rose-50 text-[11px] text-rose-700 hover:bg-rose-100 hover:text-rose-800"
             >
@@ -555,11 +567,17 @@ export function CustomerChat({ initialConversationId, onToast }: CustomerChatPro
         ) : (
           <div className="flex items-center gap-2 border-t border-border bg-[#f0f2f5] p-3">
             <Input
+              id="chat-message-input"
+              name="message"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && void sendText(draft)}
               disabled={!conv || sending}
-              placeholder="Type a message in English, हिंदी, Hinglish, or தமிழ்..."
+              placeholder={
+                isTerminal
+                  ? `Conversation ${conv?.state.toLowerCase()} — type STOP to opt out or send a follow-up...`
+                  : 'Type a message in English, हिंदी, Hinglish, or தமிழ்...'
+              }
               className="flex-1 rounded-full bg-white px-4 focus-visible:border-[#075E54]"
             />
             <Button
