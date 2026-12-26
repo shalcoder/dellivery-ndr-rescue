@@ -10,7 +10,7 @@ from app.api.eval_routes import router as eval_router
 from app.api.ops_routes import router as ops_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging, get_logger
-from app.db.session import init_db
+from app.db.session import get_engine, init_db
 
 logger = get_logger("app.main")
 
@@ -19,7 +19,8 @@ logger = get_logger("app.main")
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_logging(settings.log_level)
-    init_db()
+    if get_engine().dialect.name != "postgresql":
+        init_db()
     logger.info(
         "service_started",
         env=settings.app_env,

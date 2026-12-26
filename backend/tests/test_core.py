@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
 
+import app.main as app_main
 from app.conversations.state_machine import (
     ConversationState,
     InvalidStateTransitionError,
     assert_transition,
 )
+from app.core.config import Settings
 from app.core.dates import allowed_reattempt_dates, validate_reattempt_date
 from app.core.privacy import (
     contains_forbidden_promise,
@@ -17,6 +21,7 @@ from app.core.privacy import (
     mask_text_for_llm,
     scrub_secrets_and_phones,
 )
+from app.db.session import _normalize_db_url, build_engine
 
 
 def test_pii_masking_and_secret_scrubbing() -> None:
@@ -69,3 +74,104 @@ def test_state_machine_blocks_illegal_transitions() -> None:
         assert_transition(ConversationState.OPTED_OUT, ConversationState.AWAITING_CONFIRMATION)
     with pytest.raises(InvalidStateTransitionError):
         assert_transition(ConversationState.RESOLVED, ConversationState.AWAITING_SLOT)
+
+
+@pytest.mark.parametrize(
+    ("raw_url", "expected_url"),
+    [
+        (
+            "postgres://user:pass@localhost:5432/appdb",
+            "postgresql+psycopg://user:pass@localhost:5432/appdb",
+        ),
+        (
+            "postgresql://user:pass@localhost:5432/appdb",
+            "postgresql+psycopg://user:pass@localhost:5432/appdb",
+        ),
+        (
+            "postgresql+psycopg://user:pass@localhost:5432/appdb",
+            "postgresql+psycopg://user:pass@localhost:5432/appdb",
+        ),
+        (
+            "postgres://user:pass@db.proj.supabase.co:5432/postgres",
+            "postgresql+psycopg://user:pass@db.proj.supabase.co:5432/postgres?sslmode=require",
+        ),
+        (
+            "postgresql://user:pass@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?connect_timeout=10",
+            "postgresql+psycopg://user:pass@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?connect_timeout=10&sslmode=require",
+        ),
+        (
+            "postgresql://user:pass@db.proj.supabase.co:5432/postgres?sslmode=verify-full&connect_timeout=5",
+            "postgresql+psycopg://user:pass@db.proj.supabase.co:5432/postgres?sslmode=verify-full&connect_timeout=5",
+        ),
+        (
+            "postgresql://user:pass@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?sslmode=disable",
+            "postgresql+psycopg://user:pass@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?sslmode=disable",
+        ),
+        (
+            "postgresql://user:pass@rds.internal.example.com:5432/prod?application_name=ndr",
+            "postgresql+psycopg://user:pass@rds.internal.example.com:5432/prod?application_name=ndr",
+        ),
+        (
+            "sqlite:///./dellivery_ndr.db",
+            "sqlite:///./dellivery_ndr.db",
+        ),
+        (
+            "sqlite:///:memory:",
+            "sqlite:///:memory:",
+        ),
+    ],
+)
+def test_normalize_db_url(raw_url: str, expected_url: str) -> None:
+    assert _normalize_db_url(raw_url) == expected_url
+
+
+def test_build_engine_postgres_pool_config() -> None:
+    engine = build_engine("postgres://user:pass@db.proj.supabase.co:5432/postgres")
+    try:
+        assert engine.dialect.name == "postgresql"
+        assert engine.dialect.driver == "psycopg"
+        assert engine.url.query.get("sslmode") == "require"
+        assert engine.pool._pre_ping is True
+        assert engine.pool._recycle == 300
+        assert engine.pool.size() == 5
+        assert engine.pool._max_overflow == 5
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("dialect_name", "expected_init_calls"),
+    [
+        ("postgresql", 0),
+        ("sqlite", 1),
+    ],
+)
+@pytest.mark.asyncio
+async def test_lifespan_init_db_by_dialect(
+    monkeypatch: pytest.MonkeyPatch,
+    dialect_name: str,
+    expected_init_calls: int,
+) -> None:
+    init_calls: list[str] = []
+    monkeypatch.setattr(
+        app_main,
+        "get_settings",
+        lambda: Settings(
+            _env_file=None,
+            app_env="test",
+            log_level="WARNING",
+            enable_eval_endpoints=True,
+            llm_provider="none",
+        ),
+    )
+    monkeypatch.setattr(
+        app_main,
+        "get_engine",
+        lambda: SimpleNamespace(dialect=SimpleNamespace(name=dialect_name)),
+    )
+    monkeypatch.setattr(app_main, "init_db", lambda: init_calls.append("called"))
+
+    async with app_main.lifespan(FastAPI()):
+        pass
+
+    assert len(init_calls) == expected_init_calls

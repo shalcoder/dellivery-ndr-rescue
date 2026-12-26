@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
@@ -17,9 +18,17 @@ _SessionLocal: sessionmaker[Session] | None = None
 def _normalize_db_url(url: str) -> str:
     # Support Render/Heroku/Railway style postgres:// URLs cleanly with psycopg 3
     if url.startswith("postgres://"):
-        return url.replace("postgres://", "postgresql+psycopg://", 1)
-    if url.startswith("postgresql://") and "+psycopg" not in url and "+asyncpg" not in url:
-        return url.replace("postgresql://", "postgresql+psycopg://", 1)
+        url = url.replace("postgres://", "postgresql+psycopg://", 1)
+    elif url.startswith("postgresql://") and "+psycopg" not in url and "+asyncpg" not in url:
+        url = url.replace("postgresql://", "postgresql+psycopg://", 1)
+
+    parsed = urlsplit(url)
+    hostname = (parsed.hostname or "").lower()
+    if hostname.endswith(".supabase.co") or hostname.endswith(".pooler.supabase.com"):
+        query_params = parse_qsl(parsed.query, keep_blank_values=True)
+        if not any(key.lower() == "sslmode" for key, _ in query_params):
+            query_params.append(("sslmode", "require"))
+            url = urlunsplit(parsed._replace(query=urlencode(query_params)))
     return url
 
 
@@ -29,6 +38,10 @@ def build_engine(database_url: str | None = None) -> Engine:
     kwargs: dict[str, Any] = {"pool_pre_ping": True}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False, "timeout": 15}
+    else:
+        kwargs["pool_recycle"] = 300
+        kwargs["pool_size"] = 5
+        kwargs["max_overflow"] = 5
     engine = create_engine(url, **kwargs)
 
     if url.startswith("sqlite"):
