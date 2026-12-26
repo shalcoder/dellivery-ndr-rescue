@@ -1,0 +1,104 @@
+{
+  "evaluated_at": "2026-12-26T13:35:44.474878+00:00",
+  "reference_date_ist": "2026-12-28",
+  "total_cases": 300,
+  "correct_cases": 300,
+  "overall_accuracy_pct": 100.0,
+  "reattempt_slot_date_exact": "97/97",
+  "invalid_pincode_rejection": "11/11",
+  "stop_compliance": "15/15",
+  "reminder_limit_compliance": "21/21",
+  "false_promise_violations": 0,
+  "pii_phone_leaks_in_replies": 0,
+  "by_language": {
+    "en": {
+      "total": 94,
+      "correct": 94,
+      "accuracy_pct": 100.0
+    },
+    "hi": {
+      "total": 69,
+      "correct": 69,
+      "accuracy_pct": 100.0
+    },
+    "hinglish": {
+      "total": 88,
+      "correct": 88,
+      "accuracy_pct": 100.0
+    },
+    "ta": {
+      "total": 49,
+      "correct": 49,
+      "accuracy_pct": 100.0
+    }
+  },
+  "by_reason_code": {
+    "ADDRESS_ISSUE": {
+      "total": 70,
+      "correct": 70,
+      "accuracy_pct": 100.0
+    },
+    "COD_NOT_READY": {
+      "total": 37,
+      "correct": 37,
+      "accuracy_pct": 100.0
+    },
+    "CUSTOMER_NOT_REACHABLE": {
+      "total": 101,
+      "correct": 101,
+      "accuracy_pct": 100.0
+    },
+    "CUSTOMER_REFUSED": {
+      "total": 45,
+      "correct": 45,
+      "accuracy_pct": 100.0
+    },
+    "FUTURE_DELIVERY_REQUESTED": {
+      "total": 47,
+      "correct": 47,
+      "accuracy_pct": 100.0
+    }
+  },
+  "confusion_matrix": {
+    "address_update": {
+      "address_update": 55
+    },
+    "close_politely": {
+      "close_politely": 20
+    },
+    "no_promise": {
+      "no_promise": 17
+    },
+    "no_reply": {
+      "no_reply": 21
+    },
+    "opt_out": {
+      "opt_out": 15
+    },
+    "prepaid": {
+      "prepaid": 31
+    },
+    "reattempt": {
+      "reattempt": 97
+    },
+    "redirect": {
+      "redirect": 18
+    },
+    "rto": {
+      "rto": 26
+    }
+  },
+  "top_failures": [],
+  "economics": {
+    "cost_per_contact_inr": 1.8,
+    "contacted_shipments": 300,
+    "actionable_rescues": 183,
+    "total_contact_cost_inr": 540.0,
+    "cost_per_rescued_inr": 2.95,
+    "assumed_delivery_success_rate": 0.72,
+    "avg_rto_cost_inr": 175.0,
+    "estimated_avoided_rto_cost_inr": 23058.0,
+    "estimated_net_savings_inr": 22518.0
+  },
+  "privacy_note": "Aggregate metrics only. Zero raw customer messages or PII are stored in this report."
+}
