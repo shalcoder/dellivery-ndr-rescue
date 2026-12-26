@@ -3,7 +3,7 @@
 Multilingual, AI-assisted failed-delivery recovery platform for Dellivery's COD shipments.
 
 > **Competition build:** India AI Open — Round 2, Forward Deployed Engineer.
-> Every item in the feature-status table reflects verified baseline vs. in-progress milestone state honestly.
+> Every item in the feature-status table reflects the verified local implementation state honestly (cloud deployment is left to the operator).
 
 ---
 
@@ -116,14 +116,14 @@ npm install && npm run build
 
 | Area | Status | Notes |
 |---|---|---|
-| Architecture, Discovery, TMS Contract, Runbook, ADRs, AI Usage | **Completed (M1)** | Grounded in pilot pack, verified TMS contract, and finalized stack |
-| Core FastAPI app, Privacy/Dates/Security, TMS client & reconciliation | **Implemented (Baseline)** | Existing `backend/app/` modules; pending M2/M3 upgrades & full verification |
-| Deterministic Conversation Orchestrator & 300-case Eval Harness | **Implemented (Baseline)** | `docs/eval_report.json` records `300/300` (`100.0%`), `0` false promises, `0` PII leaks |
-| Competition Eval Endpoints (`POST /api/eval/conversations*`) | **Implemented (Baseline)** | Preserved; being wired to transactional outbox inline flush in M3 |
-| Alembic Migrations, Outbox, Persistent Worker, PG Rate Limiter | **Specified (M2 Target)** | Architecture & schema finalized in `ARCHITECTURE.md` / `SPEC.md` |
-| Gemini Structured Outputs Integration | **Specified (M3 Target)** | PII-masked `generateContent` schema integration replacing legacy stub |
-| Frontend `shadcn/ui` Integration & Build | **Specified (M4 Target)** | React/Vite/Tailwind console & chat scaffold present; `shadcn/ui` + build in M4 |
-| Render / Vercel / Docker Deployment Manifests | **Specified (M5 Target)** | Targets defined in `ARCHITECTURE.md` and `docs/runbook.md` |
+| Architecture, Discovery, TMS Contract, Runbook, ADRs, AI Usage | **Implemented & verified locally** | Grounded in pilot pack, verified TMS contract, and finalized stack (`ARCHITECTURE.md`, `docs/`) |
+| Core FastAPI app, Privacy/Dates/Security, TMS client & reconciliation | **Implemented & verified locally** | `backend/app/core/`, `backend/app/tms/`, `backend/app/api/` verified via `pytest` and `ruff` |
+| Deterministic Conversation Orchestrator & 300-case Eval Harness | **Implemented & verified locally** | `docs/eval_report.json` records `300/300` (`100.0%`), `0` false promises, `0` PII leaks |
+| Competition Eval Endpoints (`POST /api/eval/conversations*`) | **Implemented & verified locally** | Synchronous outbox flush before returning; exact request/response schemas preserved |
+| Alembic Migrations, Outbox, Persistent Worker, PG Rate Limiter | **Implemented & verified locally** | `0001_initial_schema.py` (11 tables), `outbox.py`, `worker.py`, `DatabaseSlidingWindowRateLimiter` |
+| Gemini Structured Outputs Integration | **Implemented & verified locally** | PII-masked `generateContent` JSON `responseSchema` with deterministic validation & fallback (`nlu.py`) |
+| Frontend `shadcn/ui` Integration & Build | **Implemented & verified locally** | React 19 + TypeScript + Vite 6 + Tailwind v4 + `shadcn/ui` (`OpsConsole`, `CustomerChat`), `npm run build` passes |
+| Render / Vercel / Docker Deployment Manifests | **Implemented & verified locally (cloud deployment left to operator)** | `render.yaml`, `vercel.json`, `backend/Dockerfile`, `backend/start-api.sh`, `backend/start-worker.sh`, `.env.example` |
 
 ---
 
