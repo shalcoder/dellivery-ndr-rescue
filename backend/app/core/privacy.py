@@ -10,7 +10,7 @@ EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 
 # House/flat/plot numbers followed by street text before pincode/landmark
 ADDRESS_DETAIL_RE = re.compile(
-    r"(?i)\b(?:flat|house|plot|door|apt|apartment|h\.?no\.?|no\.?)\s*[#:\-]?\s*[A-Za-z0-9/\-]+"
+    r"(?i)\b(?:flat|house|plot|door|apt|apartment|h\.?no\.?|no\.?)\s*(?:(?:no\.?|number)\s*)?[#:\-]?\s*[A-Za-z0-9/\-]+"
     r"(?:,\s*[^,\n]{2,40}){0,3}"
 )
 
@@ -74,7 +74,7 @@ def mask_text_for_llm(text: str) -> str:
     scrubbed = scrub_secrets_and_phones(text)
     # Keep structural cues (keywords, pincode digits, landmarks) while redacting street/house numbers
     scrubbed = re.sub(
-        r"(?i)\b((?:flat|house|plot|door|h\.?no\.?)\s*[#:\-]?\s*)[A-Za-z0-9/\-]+",
+        r"(?i)\b((?:flat|house|plot|door|h\.?no\.?)\s*(?:(?:no\.?|number)\s*)?[#:\-]?\s*)[A-Za-z0-9/\-]+",
         r"\1[NUM]",
         scrubbed,
     )

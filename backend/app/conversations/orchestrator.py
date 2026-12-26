@@ -47,12 +47,13 @@ def _record_message(
     role: str,
     text: str,
     metadata: dict[str, Any] | None = None,
+    language: str = "en",
 ) -> Message:
     safe_text = text
     if role == "agent" and contains_forbidden_promise(safe_text):
         # Hard safety backstop — never emit a forbidden promise
         logger.error("forbidden_promise_blocked", conversation_id=conversation_id)
-        safe_text = tpl.NO_PROMISE_TEXT["en"]
+        safe_text = tpl.NO_PROMISE_TEXT.get(language, tpl.NO_PROMISE_TEXT["en"])
     msg = Message(
         conversation_id=conversation_id,
         role=role,
@@ -200,10 +201,17 @@ class ConversationOrchestrator:
             _record_timeline(db, awb, conv_id, "agent", "OUTREACH_SUPPRESSED_OPT_OUT", "Customer previously opted out")
         else:
             greeting = tpl.greeting_message(lang, reason_code, shipment.brand, awb, shipment.cod_amount)
-            _record_message(db, conv_id, "agent", greeting, {"type": "greeting", "language": lang})
+            msg = _record_message(
+                db,
+                conv_id,
+                "agent",
+                greeting,
+                {"type": "greeting", "language": lang},
+                language=lang,
+            )
             _set_state(conv, ConversationState.AWAITING_RESPONSE)
             _record_timeline(db, awb, conv_id, "agent", "CONVERSATION_STARTED", f"reason={reason_code}, lang={lang}")
-            outbound.append(greeting)
+            outbound.append(msg.text)
 
         _record_audit(
             db,
@@ -289,18 +297,18 @@ class ConversationOrchestrator:
             shipment.outcome = "close_politely"
             shipment.resolved_at = conv.resolved_at
             reply = tpl.CLOSE_POLITELY_TEXT[lang]
-            _record_message(db, conv.id, "agent", reply, {"intent": "close_politely"})
+            msg = _record_message(db, conv.id, "agent", reply, {"intent": "close_politely"}, language=lang)
             _record_timeline(db, shipment.awb, conv.id, "agent", "CLOSED_POLITELY", "Customer frustrated/abusive")
-            replies.append(reply)
+            replies.append(msg.text)
         # Rule 5: Refund / discount demand -> no-promise boundary, no TMS mutation
         elif parsed.intent == "no_promise":
             conv.outcome = conv.outcome or "no_promise"
             shipment.outcome = shipment.outcome or "no_promise"
             _set_state(conv, ConversationState.AWAITING_RESPONSE)
             reply = tpl.NO_PROMISE_TEXT[lang]
-            _record_message(db, conv.id, "agent", reply, {"intent": "no_promise"})
+            msg = _record_message(db, conv.id, "agent", reply, {"intent": "no_promise"}, language=lang)
             _record_timeline(db, shipment.awb, conv.id, "agent", "NO_PROMISE_ENFORCED", "Declined discount/refund request")
-            replies.append(reply)
+            replies.append(msg.text)
         # Rule 6: Customer confirms pending action -> execute TMS write-back!
         elif parsed.intent == "confirm" and conv.pending_action_json:
             replies = await self._execute_pending_action(db, client, conv, shipment, corr_id, reference_date)
@@ -309,8 +317,8 @@ class ConversationOrchestrator:
             conv.pending_action_json = None
             _set_state(conv, ConversationState.AWAITING_RESPONSE)
             reply = tpl.cancelled_pending_action_text(lang)
-            _record_message(db, conv.id, "agent", reply, {"intent": "deny"})
-            replies.append(reply)
+            msg = _record_message(db, conv.id, "agent", reply, {"intent": "deny"}, language=lang)
+            replies.append(msg.text)
         # Rule 8: Pincode follow-up correction
         elif parsed.intent == "pincode_only":
             replies = await self._handle_pincode_correction(db, client, conv, shipment, parsed, corr_id)
@@ -319,15 +327,29 @@ class ConversationOrchestrator:
             conv.pending_action_json = {"action": "prepaid"}
             _set_state(conv, ConversationState.AWAITING_CONFIRMATION)
             reply = tpl.confirm_prepaid_prompt(lang, shipment.cod_amount)
-            _record_message(db, conv.id, "agent", reply, {"intent": "prepaid", "awaiting_confirmation": True})
-            replies.append(reply)
+            msg = _record_message(
+                db,
+                conv.id,
+                "agent",
+                reply,
+                {"intent": "prepaid", "awaiting_confirmation": True},
+                language=lang,
+            )
+            replies.append(msg.text)
         # Rule 10: RTO / refusal / never ordered
         elif parsed.intent == "rto":
             conv.pending_action_json = {"action": "rto", "reason": parsed.rto_reason or "customer_refused"}
             _set_state(conv, ConversationState.AWAITING_CONFIRMATION)
             reply = tpl.confirm_rto_prompt(lang, shipment.awb)
-            _record_message(db, conv.id, "agent", reply, {"intent": "rto", "awaiting_confirmation": True})
-            replies.append(reply)
+            msg = _record_message(
+                db,
+                conv.id,
+                "agent",
+                reply,
+                {"intent": "rto", "awaiting_confirmation": True},
+                language=lang,
+            )
+            replies.append(msg.text)
         # Rule 11: Address update or landmark addition
         elif parsed.intent in ("address_update", "landmark_only"):
             replies = await self._handle_address_turn(db, client, conv, shipment, parsed, corr_id)
@@ -340,16 +362,16 @@ class ConversationOrchestrator:
                 conv.outcome = "redirect"
             _set_state(conv, ConversationState.AWAITING_RESPONSE)
             reply = tpl.REDIRECT_TEXT[lang].format(awb=shipment.awb)
-            _record_message(db, conv.id, "agent", reply, {"intent": "redirect"})
-            replies.append(reply)
+            msg = _record_message(db, conv.id, "agent", reply, {"intent": "redirect"}, language=lang)
+            replies.append(msg.text)
         # Rule 14: Unclear -> ask for clarification
         else:
             valid_dates = allowed_reattempt_dates(reference_date)
             if conv.state != ConversationState.AWAITING_CONFIRMATION.value:
                 _set_state(conv, ConversationState.AWAITING_RESPONSE)
             reply = tpl.unclear_prompt_text(lang, valid_dates)
-            _record_message(db, conv.id, "agent", reply, {"intent": "unclear"})
-            replies.append(reply)
+            msg = _record_message(db, conv.id, "agent", reply, {"intent": "unclear"}, language=lang)
+            replies.append(msg.text)
 
         _record_audit(
             db,
@@ -429,9 +451,9 @@ class ConversationOrchestrator:
             _record_timeline(db, shipment.awb, conv.id, "system", "OPT_OUT_TMS_PENDING", "Local opt-out persisted; TMS retry queued")
 
         reply = tpl.OPT_OUT_TEXT[lang]
-        _record_message(db, conv.id, "agent", reply, {"intent": "opt_out"})
+        msg = _record_message(db, conv.id, "agent", reply, {"intent": "opt_out"}, language=lang)
         _record_timeline(db, shipment.awb, conv.id, "agent", "CUSTOMER_OPTED_OUT", "STOP received; outreach suppressed")
-        return [reply]
+        return [msg.text]
 
     def _handle_reattempt_turn(
         self,
@@ -474,27 +496,27 @@ class ConversationOrchestrator:
         if err_code == "SUNDAY":
             _set_state(conv, ConversationState.AWAITING_SLOT)
             reply = tpl.sunday_rejected_text(lang, valid_dates)
-            _record_message(db, conv.id, "agent", reply, {"validation_error": "SUNDAY"})
+            msg = _record_message(db, conv.id, "agent", reply, {"validation_error": "SUNDAY"}, language=lang)
             _record_timeline(db, shipment.awb, conv.id, "agent", "SUNDAY_REJECTED", "Offered next valid dates")
-            return [reply]
+            return [msg.text]
 
         if err_code in ("OUT_OF_WINDOW", "PAST_DATE", "INVALID_DATE"):
             _set_state(conv, ConversationState.AWAITING_SLOT)
             reply = tpl.ask_date_or_slot_text(lang, "date", valid_dates)
-            _record_message(db, conv.id, "agent", reply, {"validation_error": err_code})
-            return [reply]
+            msg = _record_message(db, conv.id, "agent", reply, {"validation_error": err_code}, language=lang)
+            return [msg.text]
 
         if not chosen_date:
             _set_state(conv, ConversationState.AWAITING_SLOT)
             reply = tpl.ask_date_or_slot_text(lang, "date", valid_dates)
-            _record_message(db, conv.id, "agent", reply, {"missing": "date"})
-            return [reply]
+            msg = _record_message(db, conv.id, "agent", reply, {"missing": "date"}, language=lang)
+            return [msg.text]
 
         if not chosen_slot:
             _set_state(conv, ConversationState.AWAITING_SLOT)
             reply = tpl.ask_date_or_slot_text(lang, "slot", valid_dates)
-            _record_message(db, conv.id, "agent", reply, {"missing": "slot"})
-            return [reply]
+            msg = _record_message(db, conv.id, "agent", reply, {"missing": "slot"}, language=lang)
+            return [msg.text]
 
         conv.pending_action_json = {
             "action": "reattempt",
@@ -504,8 +526,15 @@ class ConversationOrchestrator:
         }
         _set_state(conv, ConversationState.AWAITING_CONFIRMATION)
         reply = tpl.confirm_reattempt_prompt(lang, chosen_date, chosen_slot)
-        _record_message(db, conv.id, "agent", reply, {"awaiting_confirmation": True, "action": "reattempt"})
-        return [reply]
+        msg = _record_message(
+            db,
+            conv.id,
+            "agent",
+            reply,
+            {"awaiting_confirmation": True, "action": "reattempt"},
+            language=lang,
+        )
+        return [msg.text]
 
     async def _handle_address_turn(
         self,
@@ -543,8 +572,15 @@ class ConversationOrchestrator:
                 collected.pop("pincode", None)
                 conv.collected_data_json = collected
                 _set_state(conv, ConversationState.AWAITING_PINCODE_CORRECTION)
-                _record_message(db, conv.id, "agent", pin_msg, {"validation_error": "INVALID_PINCODE"})
-                return [pin_msg]
+                msg = _record_message(
+                    db,
+                    conv.id,
+                    "agent",
+                    pin_msg,
+                    {"validation_error": "INVALID_PINCODE"},
+                    language=lang,
+                )
+                return [msg.text]
 
         missing: list[str] = []
         if not line1:
@@ -562,8 +598,8 @@ class ConversationOrchestrator:
                 else ConversationState.AWAITING_ADDRESS_DETAILS,
             )
             reply = tpl.ask_address_details_text(lang, missing)
-            _record_message(db, conv.id, "agent", reply, {"missing": missing})
-            return [reply]
+            msg = _record_message(db, conv.id, "agent", reply, {"missing": missing}, language=lang)
+            return [msg.text]
 
         conv.pending_action_json = {
             "action": "address",
@@ -574,8 +610,15 @@ class ConversationOrchestrator:
         }
         _set_state(conv, ConversationState.AWAITING_CONFIRMATION)
         reply = tpl.confirm_address_prompt(lang, line1, landmark, pincode)
-        _record_message(db, conv.id, "agent", reply, {"awaiting_confirmation": True, "action": "address"})
-        return [reply]
+        msg = _record_message(
+            db,
+            conv.id,
+            "agent",
+            reply,
+            {"awaiting_confirmation": True, "action": "address"},
+            language=lang,
+        )
+        return [msg.text]
 
     async def _handle_pincode_correction(
         self,
@@ -591,8 +634,15 @@ class ConversationOrchestrator:
         pin_ok, pin_msg = await self._validate_pincode(db, client, conv, shipment, pincode, corr_id)
         if not pin_ok:
             _set_state(conv, ConversationState.AWAITING_PINCODE_CORRECTION)
-            _record_message(db, conv.id, "agent", pin_msg, {"validation_error": "INVALID_PINCODE"})
-            return [pin_msg]
+            msg = _record_message(
+                db,
+                conv.id,
+                "agent",
+                pin_msg,
+                {"validation_error": "INVALID_PINCODE"},
+                language=lang,
+            )
+            return [msg.text]
 
         collected = dict(conv.collected_data_json or {})
         collected["pincode"] = pincode
@@ -608,8 +658,8 @@ class ConversationOrchestrator:
                 missing.append("landmark")
             _set_state(conv, ConversationState.AWAITING_ADDRESS_DETAILS)
             reply = tpl.ask_address_details_text(lang, missing)
-            _record_message(db, conv.id, "agent", reply, {"missing": missing})
-            return [reply]
+            msg = _record_message(db, conv.id, "agent", reply, {"missing": missing}, language=lang)
+            return [msg.text]
 
         conv.pending_action_json = {
             "action": "address",
@@ -620,8 +670,15 @@ class ConversationOrchestrator:
         }
         _set_state(conv, ConversationState.AWAITING_CONFIRMATION)
         reply = tpl.confirm_address_prompt(lang, line1, landmark, pincode)
-        _record_message(db, conv.id, "agent", reply, {"awaiting_confirmation": True, "action": "address"})
-        return [reply]
+        msg = _record_message(
+            db,
+            conv.id,
+            "agent",
+            reply,
+            {"awaiting_confirmation": True, "action": "address"},
+            language=lang,
+        )
+        return [msg.text]
 
     async def _validate_pincode(
         self,
@@ -668,8 +725,8 @@ class ConversationOrchestrator:
                 conv.pending_action_json = None
                 _set_state(conv, ConversationState.AWAITING_SLOT)
                 reply = tpl.ask_date_or_slot_text(lang, "date", allowed_reattempt_dates(reference_date))
-                _record_message(db, conv.id, "agent", reply)
-                return [reply]
+                msg = _record_message(db, conv.id, "agent", reply, language=lang)
+                return [msg.text]
             ok, err = validate_reattempt_date(target_d, reference_date)
             if not ok:
                 conv.pending_action_json = None
@@ -679,8 +736,8 @@ class ConversationOrchestrator:
                     if err == "SUNDAY"
                     else tpl.ask_date_or_slot_text(lang, "date", allowed_reattempt_dates(reference_date))
                 )
-                _record_message(db, conv.id, "agent", reply)
-                return [reply]
+                msg = _record_message(db, conv.id, "agent", reply, language=lang)
+                return [msg.text]
             tms_action = "reattempt"
             payload = {
                 "date": d_str,
@@ -696,8 +753,8 @@ class ConversationOrchestrator:
             if not pin_ok:
                 conv.pending_action_json = None
                 _set_state(conv, ConversationState.AWAITING_PINCODE_CORRECTION)
-                _record_message(db, conv.id, "agent", pin_msg)
-                return [pin_msg]
+                msg = _record_message(db, conv.id, "agent", pin_msg, language=lang)
+                return [msg.text]
             tms_action = "address"
             payload = {
                 "line1": str(pending["line1"]),
@@ -721,8 +778,8 @@ class ConversationOrchestrator:
             conv.pending_action_json = None
             _set_state(conv, ConversationState.AWAITING_RESPONSE)
             reply = tpl.unclear_prompt_text(lang, allowed_reattempt_dates(reference_date))
-            _record_message(db, conv.id, "agent", reply)
-            return [reply]
+            msg = _record_message(db, conv.id, "agent", reply, language=lang)
+            return [msg.text]
 
         _set_state(conv, ConversationState.EXECUTING_TMS)
         _, outbox_job = enqueue_tms_write_job(
@@ -753,31 +810,31 @@ class ConversationOrchestrator:
                 conv.pending_action_json = None
                 _set_state(conv, ConversationState.OPTED_OUT)
                 reply = tpl.OPT_OUT_TEXT[lang]
-                _record_message(db, conv.id, "agent", reply)
-                return [reply]
+                msg = _record_message(db, conv.id, "agent", reply, language=lang)
+                return [msg.text]
             if exc.error_code == "NOT_SERVICEABLE":
                 conv.pending_action_json = None
                 _set_state(conv, ConversationState.AWAITING_PINCODE_CORRECTION)
                 reply = tpl.invalid_pincode_text(lang, str(payload.get("pincode") or ""))
-                _record_message(db, conv.id, "agent", reply)
-                return [reply]
+                msg = _record_message(db, conv.id, "agent", reply, language=lang)
+                return [msg.text]
             if exc.error_code == "SUNDAY":
                 conv.pending_action_json = None
                 _set_state(conv, ConversationState.AWAITING_SLOT)
                 reply = tpl.sunday_rejected_text(lang, allowed_reattempt_dates(reference_date))
-                _record_message(db, conv.id, "agent", reply)
-                return [reply]
+                msg = _record_message(db, conv.id, "agent", reply, language=lang)
+                return [msg.text]
             _set_state(conv, ConversationState.ESCALATED_OPS)
             reply = tpl.tms_error_escalation_text(lang)
-            _record_message(db, conv.id, "agent", reply, {"tms_error": exc.error_code})
+            msg = _record_message(db, conv.id, "agent", reply, {"tms_error": exc.error_code}, language=lang)
             _record_timeline(db, shipment.awb, conv.id, "system", "TMS_WRITE_FAILED", exc.error_code)
-            return [reply]
+            return [msg.text]
         except TmsAmbiguousWriteError:
             _set_state(conv, ConversationState.ESCALATED_OPS)
             reply = tpl.tms_error_escalation_text(lang)
-            _record_message(db, conv.id, "agent", reply, {"tms_error": "AMBIGUOUS_WRITE"})
+            msg = _record_message(db, conv.id, "agent", reply, {"tms_error": "AMBIGUOUS_WRITE"}, language=lang)
             _record_timeline(db, shipment.awb, conv.id, "system", "TMS_WRITE_AMBIGUOUS", "Escalated to ops for reconciliation")
-            return [reply]
+            return [msg.text]
 
         conv.pending_action_json = None
         conv.outcome = outcome_label
@@ -799,14 +856,15 @@ class ConversationOrchestrator:
             reply = tpl.rto_confirmed_text(lang, shipment.awb)
             _record_timeline(db, shipment.awb, conv.id, "agent", "OUTCOME_RTO_CONFIRMED", f"reason={payload['reason']} (op={op.status})")
 
-        _record_message(
+        msg = _record_message(
             db,
             conv.id,
             "agent",
             reply,
             {"action": tms_action, "op_status": op.status, "idempotency_key": op.idempotency_key},
+            language=lang,
         )
-        return [reply]
+        return [msg.text]
 
     def send_reminder(self, db: Session, conversation_id: str) -> dict[str, Any]:
         """Enforce strictly at most ONE reminder per conversation, then hand over to ops."""
@@ -839,10 +897,22 @@ class ConversationOrchestrator:
         conv.reminder_count += 1
         conv.reminder_sent_at = datetime.now(timezone.utc)
         _set_state(conv, ConversationState.REMINDER_SENT)
-        _record_message(db, conv.id, "agent", text, {"type": "reminder", "reminder_no": conv.reminder_count})
+        msg = _record_message(
+            db,
+            conv.id,
+            "agent",
+            text,
+            {"type": "reminder", "reminder_no": conv.reminder_count},
+            language=conv.language,
+        )
         _record_timeline(db, shipment.awb, conv.id, "agent", "REMINDER_SENT", "Reminder 1/1 sent")
         db.commit()
-        return {"sent": True, "state": conv.state, "reminder_count": conv.reminder_count, "messages": [{"text": text}]}
+        return {
+            "sent": True,
+            "state": conv.state,
+            "reminder_count": conv.reminder_count,
+            "messages": [{"text": msg.text}],
+        }
 
     def takeover(self, db: Session, conversation_id: str, operator: str) -> Conversation:
         conv = db.execute(select(Conversation).where(Conversation.id == conversation_id)).scalar_one_or_none()
@@ -882,7 +952,14 @@ class ConversationOrchestrator:
             raise ValueError("Cannot message an opted-out customer")
         if not conv.human_takeover:
             self.takeover(db, conversation_id, operator)
-        _record_message(db, conv.id, "human_ops", text.strip(), {"operator": operator})
+        msg = _record_message(
+            db,
+            conv.id,
+            "human_ops",
+            text.strip(),
+            {"operator": operator},
+            language=conv.language,
+        )
         _record_timeline(db, shipment.awb, conv.id, "ops", "OPS_REPLY_SENT", f"Reply by {operator}")
         db.commit()
-        return {"conversation_id": conv.id, "state": conv.state, "text": text.strip()}
+        return {"conversation_id": conv.id, "state": conv.state, "text": msg.text}
