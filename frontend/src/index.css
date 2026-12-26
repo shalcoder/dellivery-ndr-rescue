@@ -31,25 +31,26 @@
 
 :root {
   --radius: 0.5rem;
-  --background: #f5f6f8;
-  --foreground: #101828;
+  /* Warm enterprise neutral canvas inspired by Linear / Stripe / Control Towers */
+  --background: #f7f7f5;
+  --foreground: #14171f;
   --card: #ffffff;
-  --card-foreground: #101828;
+  --card-foreground: #14171f;
   --popover: #ffffff;
-  --popover-foreground: #101828;
-  --primary: #0f172a;
+  --popover-foreground: #14171f;
+  --primary: #14171f;
   --primary-foreground: #ffffff;
-  --secondary: #f2f4f7;
-  --secondary-foreground: #1d2939;
-  --muted: #f2f4f7;
-  --muted-foreground: #667085;
-  --accent: #f0fdf9;
+  --secondary: #f2f2ef;
+  --secondary-foreground: #1f2430;
+  --muted: #f2f2ef;
+  --muted-foreground: #666c7a;
+  --accent: #ecfdf5;
   --accent-foreground: #065f46;
-  --destructive: #d92d20;
+  --destructive: #be123c;
   --destructive-foreground: #ffffff;
-  --border: #e4e7ec;
-  --input: #d0d5dd;
-  --ring: #0e7490;
+  --border: #e5e5e0;
+  --input: #d4d4cd;
+  --ring: #0f766e;
 }
 
 @layer base {
@@ -71,15 +72,14 @@
 }
 
 .chat-wallpaper {
-  background-color: #ebe6dd;
+  background-color: #ece6dc;
   background-image:
-    radial-gradient(rgba(15, 23, 42, 0.045) 1px, transparent 1px),
-    radial-gradient(rgba(15, 23, 42, 0.025) 1px, transparent 1px);
+    radial-gradient(rgba(20, 23, 31, 0.045) 1px, transparent 1px),
+    radial-gradient(rgba(20, 23, 31, 0.025) 1px, transparent 1px);
   background-position: 0 0, 10px 10px;
   background-size: 20px 20px;
 }
 
-/* Subtle custom scrollbars for high-density ops panes */
 .ops-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -88,9 +88,9 @@
   background: transparent;
 }
 .ops-scroll::-webkit-scrollbar-thumb {
-  background: #d0d5dd;
+  background: #d0d0c9;
   border-radius: 9999px;
 }
 .ops-scroll::-webkit-scrollbar-thumb:hover {
-  background: #98a2b3;
+  background: #a3a39a;
 }
