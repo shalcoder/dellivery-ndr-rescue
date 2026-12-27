@@ -245,6 +245,20 @@ def reset_shared_rate_limiter() -> None:
     _shared_limiter = None
 
 
+def _is_in_memory_sqlite_url(url: object) -> bool:
+    """Detect in-memory SQLite URLs across both SQLAlchemy 2.0 and 2.1."""
+    if hasattr(url, "get_backend_name") and hasattr(url, "database"):
+        backend = str(url.get_backend_name()).lower()
+        database = getattr(url, "database", None)
+        query = getattr(url, "query", None) or {}
+        if backend == "sqlite" and (
+            database in (None, "", ":memory:") or query.get("mode") == "memory"
+        ):
+            return True
+    raw = str(url).strip().lower()
+    return raw in ("sqlite://", "sqlite:///:memory:") or ":memory:" in raw or "mode=memory" in raw
+
+
 def get_shared_rate_limiter(max_requests: int | None = None) -> RateLimiterProtocol:
     global _shared_limiter
     settings = get_settings()
@@ -258,12 +272,12 @@ def get_shared_rate_limiter(max_requests: int | None = None) -> RateLimiterProto
         else:
             from app.db import session as db_session
 
-            active_url = (
-                str(db_session._engine.url)
+            active_url: object = (
+                db_session._engine.url
                 if db_session._engine is not None
                 else settings.database_url
             )
-            if ":memory:" in active_url:
+            if _is_in_memory_sqlite_url(active_url):
                 _shared_limiter = KeyedSlidingWindowRateLimiter(max_requests=rpm)
             else:
                 _shared_limiter = DatabaseSlidingWindowRateLimiter(max_requests=rpm)

@@ -125,6 +125,11 @@ async def test_configure_database_resets_shared_rate_limiter_cleanly(
     lim_mem = get_shared_rate_limiter()
     assert isinstance(lim_mem, KeyedSlidingWindowRateLimiter)
 
+    # SQLAlchemy 2.1 / bare sqlite:// in-memory form also selects KeyedSlidingWindowRateLimiter
+    configure_database("sqlite://")
+    lim_mem_bare = get_shared_rate_limiter()
+    assert isinstance(lim_mem_bare, KeyedSlidingWindowRateLimiter)
+
     # Missing table fallback works cleanly without crashing
     e3 = configure_database(f"sqlite:///{tmp_path / 'no_tables.db'}")
     assert Base.metadata is not None
