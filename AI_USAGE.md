@@ -1,38 +1,21 @@
-# AI Engineering & Runtime AI Disclosure (`AI_USAGE.md`)
+# AI Usage Disclosure
 
-This document provides a transparent disclosure of both **runtime AI behavior** inside the Dellivery NDR Rescue product and **AI-assisted engineering** used to build the repository.
+Two separate places use AI in this project: runtime NLU inside the app, and coding assistants used during development.
 
----
+## 1. Runtime AI in the product
 
-## 1. Runtime AI in the Product
+- **Model:** Google Gemini (`gemini-2.5-flash` via the `generateContent` REST endpoint) with `responseMimeType: "application/json"` and a strict `responseSchema`.
+- **When it runs:** Only when `LLM_PROVIDER=gemini`, an API key is configured, and the deterministic parser (`parse_customer_turn_deterministic`) returns `unclear` with confidence `< 0.7`. Common flows — language detection (`en`, `hi`, `hinglish`, `ta`), `STOP`, abuse, refund/discount refusals, human requests, confirmations, cancellations, pincodes, addresses, prepaid/RTO intents, and date/slot parsing — are handled locally first.
+- **Guardrails:** `mask_text_for_llm()` scrubs phone numbers, emails, bearer/`tms_*` keys, and house/flat numbers (`[NUM]`) before anything is sent to Gemini. The model only returns structured JSON (`ParsedTurn`). It has no TMS credentials, cannot send free-form text straight to customers, and cannot mutate shipment state. Date/Sunday rules, pincode serviceability, confirmation gates, reminder caps, and idempotent TMS writes all run in Python.
+- **Fallback:** On timeout, API error, or malformed JSON, parsing falls back to the deterministic result so the app keeps working with `LLM_PROVIDER=none`.
 
-### Architecture: Deterministic-First + PII-Masked Gemini Structured Outputs
-- **Provider**: Google Gemini API (`generateContent` REST endpoint with `responseMimeType: "application/json"` and an explicit OpenAPI-3.0-subset `responseSchema`), configured via `LLM_PROVIDER=gemini` and `LLM_MODEL=gemini-2.5-flash`.
-- **When AI Is Called**:
-  - `parse_customer_turn_deterministic()` handles language detection (`en`, `hi`, `hinglish`, `ta`), safety rules (`opt_out`, `close_politely`, `no_promise`), confirmations, cancellations, pincodes, addresses, prepaid requests, RTO requests, off-topic redirects, and standard date/slot extraction locally.
-  - Gemini is invoked **only** when deterministic confidence is `< 0.7` (`intent == "unclear"`) and `LLM_PROVIDER=gemini` with a valid API key.
-  - When `LLM_PROVIDER=none` (default for offline testing and the 300-case evaluation harness), zero external AI calls are made.
-- **What the Model Can & Cannot Do**:
-  - **Can**: Propose a structured `ParsedTurn` JSON classification (`intent`, `language`, `day_offset`, `slot`, `pincode`, etc.).
-  - **Cannot**: Read raw customer phone numbers or unmasked street/house numbers, access TMS API keys, emit free-form customer replies directly, promise refunds/discounts, override `STOP`, or mutate TMS state. All business validation (IST +3 days, no Sunday, pincode serviceability, confirmation prompt, idempotent TMS execution) runs in deterministic Python code.
-- **PII Masking & Fallback**:
-  - `mask_text_for_llm()` strips phone numbers, emails, bearer/`tms_*` keys, and flat/house numbers (`[NUM]`) before sending text to Gemini.
-  - If Gemini returns an error, times out, or produces invalid JSON, `parse_customer_turn()` falls back seamlessly to the deterministic `ParsedTurn`.
+## 2. AI-assisted development
 
----
+- I used AI coding agents to help scaffold FastAPI/React modules, draft documentation, write Alembic migrations, harden tests (auth fail-closed, TMS fault injection, outbox recovery, adversarial NLU), and polish the UI layout and animations.
+- All TMS endpoints, query params, error codes, and rate-limit behavior were checked against the provided Dellivery TMS sandbox and pilot material (`client_brief.md`, `kickoff_transcript.md`).
+- Business rules, state transitions, and live endpoints were verified directly with `pytest`, `ruff`, `tsc`/`vite build`, Supabase PostgreSQL queries, live Render/Vercel deploys, and the 300-case offline harness.
 
-## 2. AI-Assisted Engineering Workflow
+## 3. Data handling
 
-- **Usage**: AI coding/orchestration agents were used to draft architecture documentation, implement backend modules (Alembic migrations, PostgreSQL-backed rate limiter, transactional outbox, persistent worker, Gemini structured-output integration), integrate `shadcn/ui` frontend components, and expand Pytest verification suites against `ORIGINAL_REQUEST.md` and `SPEC.md`.
-- **Verification & Grounding**:
-  - Every TMS API path, query parameter, error code, and rate limit in `docs/tms-contract.md` and `backend/app/tms/` was grounded directly in the verified Dellivery TMS sandbox specification and pilot brief (`client_brief.md`, `kickoff_transcript.md`).
-  - No code was copied from external open-source repositories for core business logic, and no pre-built libraries outside the finalized stack (`FastAPI`, `Pydantic`, `SQLAlchemy`, `Alembic`, `httpx`, `React`, `TypeScript`, `Vite`, `Tailwind CSS`, `shadcn/ui`, `Pytest`, `Ruff`) were introduced for core domain logic.
-  - All critical invariants (reattempt date/Sunday rules, pincode validation, `STOP` suppression, reminder cap, no-promise filter, idempotent TMS reconciliation, outbox recovery, and PII scrubbing) are verified by automated Pytest tests and the 300-case evaluation harness (`backend/app/eval_harness/runner.py`).
-
----
-
-## 3. Data Privacy & Benchmark Integrity Controls
-
-- Raw pilot pack files (`ndr_events.jsonl`, `sample_conversations.jsonl`, `data/private/`) are excluded from git via `.gitignore` and never included in documentation, logs, or committed fixtures.
-- All examples in documentation (`ARCHITECTURE.md`, `docs/*.md`, `README.md`) use synthetic identifiers and masked values only (`******3210`, `[NUM]`, `DLV0000000001`).
-- No API keys, tokens, or secrets are committed anywhere in the repository.
+- Raw pilot datasets (`ndr_events.jsonl`, `sample_conversations.jsonl`) and `.env` files are excluded via `.gitignore` and never committed.
+- Docs and committed fixtures use synthetic AWBs and masked values only.

@@ -86,7 +86,7 @@ dellivery-ndr-rescue/
 │   │   │   ├── privacy.py           # PII masking, hashing, forbidden-promise detector
 │   │   │   └── security.py          # Fernet encryption for TMS keys, SHA-256 key prefixing
 │   │   ├── db/
-│   │   │   ├── models.py            # SQLAlchemy 2.0 ORM (11 tables)
+│   │   │   ├── models.py            # SQLAlchemy 2.0 ORM (12 tables incl. brand_policies)
 │   │   │   └── session.py           # Engine normalization (`psycopg`), WAL SQLite pragmas
 │   │   ├── tms/
 │   │   │   ├── schemas.py           # TMS Pydantic DTOs, reason normalization, error types
@@ -116,7 +116,13 @@ dellivery-ndr-rescue/
         ├── lib/utils.ts             # `cn` class merger
         └── components/
             ├── ui/                  # `shadcn/ui` primitives (button, badge, card, input, tabs, table)
-            ├── OpsConsole.tsx       # Metrics, economics, shipment table, takeover, ledger, timeline
+            ├── CommandCenterView.tsx # Live KPIs, trend, funnel, reason breakdown, exception queue
+            ├── ShipmentsView.tsx     # Search, multi-filter, SQL window-function pagination
+            ├── ShipmentDetailView.tsx # Masked PII, conversation, TMS ledger, timeline
+            ├── AnalyticsView.tsx     # Funnel, brand volume, unit economics, 300-case eval report
+            ├── SystemHealthView.tsx  # DB, rate limiter, outbox, worker heartbeat, eval curl
+            ├── SettingsView.tsx      # Global guardrails & editable per-brand policies
+            ├── AppLoader.tsx         # Branded boot loader (exits on /api/health or 950ms)
             └── CustomerChat.tsx     # WhatsApp-style chat simulator, slot/address drawers, sandbox seed
 ```
 

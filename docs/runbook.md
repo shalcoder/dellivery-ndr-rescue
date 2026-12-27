@@ -27,7 +27,7 @@ python -m venv .venv
 
 pip install -r requirements.txt
 
-# 1. Apply Alembic schema migrations (all 11 tables including outbox_jobs & rate_limit_*)
+# 1. Apply Alembic schema migrations (all 12 tables including outbox_jobs, rate_limit_*, brand_policies)
 python -m alembic upgrade head
 
 # 2. Start the FastAPI server (Terminal 1)
@@ -82,8 +82,8 @@ npm run build
 | Component | Platform | Build / Start Command | Health / Notes |
 |---|---|---|---|
 | **PostgreSQL** | **Supabase Pro** | Managed PostgreSQL 16+ | Run migrations via `alembic upgrade head`. Enable SSL (`?sslmode=require`). |
-| **Backend API** | **Render Starter** (Web Service) | Docker (`backend/Dockerfile`) running `backend/start-api.sh` (`alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}`) | `healthCheckPath: /api/health` |
-| **Background Worker** | **Render Starter Worker** | Docker (`backend/Dockerfile`) running `backend/start-worker.sh` (`python -m app.worker`) | No HTTP health check; reports heartbeat via `sync_cursors["worker_heartbeat"]` |
+| **Backend API** | **Render Free** (or Starter) | Docker (`backend/Dockerfile`) running `backend/start-api.sh` (`alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}`) | `healthCheckPath: /api/health`. Set `ENABLE_EMBEDDED_WORKER=true` on Free tier single-container deploys. |
+| **Background Worker** | **Render Starter Worker** (optional on Free) | Docker (`backend/Dockerfile`) running `backend/start-worker.sh` (`python -m app.worker`) | Shares the same PostgreSQL `SKIP LOCKED` outbox and 28 RPM limiter; set `ENABLE_EMBEDDED_WORKER=false` when running separately. |
 | **Frontend** | **Vercel** | `vercel.json`: `npm ci && npm run build`, output `frontend/dist` | Set `VITE_API_BASE_URL` to the Render API URL; SPA rewrites to `/index.html` |
 
 ### Required Production Environment Variables
@@ -93,14 +93,18 @@ npm run build
   - `SECRET_KEY` (32+ byte secret)
   - `CORS_ORIGINS` (Vercel production domain)
   - `ENABLE_EVAL_ENDPOINTS=true` (while competition evaluator runs; disable after competition if desired)
-  - `OPS_API_TOKEN` (Bearer token protecting `/api/metrics`, `/api/shipments*`, `/api/tms/poll`, `/api/sandbox/seed`, `/api/conversations/*/takeover|release|ops-reply|reminder`, `/api/ops/eval-report`)
+  - `OPS_API_TOKEN` (required in production, `>= 16` chars — startup fails fast if missing/blank; protects `/api/metrics`, `/api/shipments*`, `/api/tms/poll`, `/api/sandbox/seed`, `/api/conversations/*/takeover|release|ops-reply|reminder`, `/api/ops/*`)
+  - `JUDGE_OPS_TOKEN` / `JUDGE_OPS_TOKEN_EXPIRES_AT` (optional time-bounded demo token, e.g. `2027-01-31T18:29:59+00:00`, auto-rejected after expiry)
+  - `ENABLE_EMBEDDED_WORKER` (`false` by default; `true` on Render Free single-container deployments)
   - `TMS_BASE_URL=https://d2fx6o52qv8n2b.cloudfront.net`
   - `TMS_API_KEY`, `TMS_RATE_LIMIT_RPM=28`
   - `RATE_LIMITER_BACKEND=auto` (resolves to `database` on PostgreSQL)
   - `LLM_PROVIDER=gemini` (or `none`), `LLM_API_KEY`, `LLM_MODEL=gemini-2.5-flash`
-  - `WORKER_POLL_INTERVAL_SECONDS=2.0`, `WORKER_NDR_POLL_INTERVAL_SECONDS=60.0`, `WORKER_LOCK_TIMEOUT_SECONDS=120`, `WORKER_MAX_ATTEMPTS=5`
+  - `WORKER_POLL_INTERVAL_SECONDS=2.0`, `WORKER_NDR_POLL_INTERVAL_SECONDS=60.0`, `WORKER_LOCK_TIMEOUT_SECONDS=120`, `WORKER_MAX_ATTEMPTS=5`, `WORKER_HEARTBEAT_STALE_SECONDS=180`
 - **Vercel Frontend**:
   - `VITE_API_BASE_URL=https://<render-api-service>.onrender.com`
+  - `VITE_DEMO_OPS_TOKEN` (optional; pre-fills the expiring judge token in the unlock modal — never use your primary `OPS_API_TOKEN` here)
+  - `VITE_DEMO_OPS_EXPIRES_LABEL=31 Jan 2027`
 
 ---
 
@@ -115,17 +119,22 @@ Query `GET /api/health`:
   "eval_endpoints_enabled": true,
   "llm_provider": "gemini",
   "tms_rate_limit_rpm": 28,
-  "today_ist": "2026-12-28",
+  "today_ist": "2026-12-27",
   "rate_limiter_backend": "database",
   "outbox_pending": 0,
-  "worker_last_heartbeat": "2026-12-28T10:15:00+00:00"
+  "outbox_failed": 0,
+  "outbox_dead_letter": 0,
+  "worker_last_heartbeat": "2026-12-27T09:31:51.553181+00:00",
+  "worker_last_success": "2026-12-27T09:31:37.452679+00:00",
+  "worker_status": "running",
+  "worker_healthy": true
 }
 ```
 
 Key signals to watch:
 - **`status == "degraded"`**: Database connectivity failed or schema is unmigrated. Check Supabase connection pooling / `alembic upgrade head`.
-- **`outbox_pending` growing steadily**: Either TMS is experiencing an outage or the worker process stopped.
-- **`worker_last_heartbeat` stale (> 60s old)**: Inspect Render Starter Worker logs for crash/restart or DB lock contention.
+- **`outbox_pending` / `outbox_dead_letter` > 0**: Inspect `GET /api/ops/outbox?status=dead_letter` (with Bearer token).
+- **`worker_healthy == false` / `worker_status == "stale"`**: Heartbeat is older than `WORKER_HEARTBEAT_STALE_SECONDS` (`180s`). On Render Free, the instance may have just woken from sleep.
 - **`rate_limiter_backend != "database"` in production**: Verify `DATABASE_URL` points to PostgreSQL and `RATE_LIMITER_BACKEND` is `auto` or `database`.
 - **Operations KPIs (`GET /api/metrics`)**: Monitor `tms_operations.ambiguous`, `tms_operations.reconciled_succeeded`, `tms_operations.failed`, and `ESCALATED_OPS` queue volume.
 

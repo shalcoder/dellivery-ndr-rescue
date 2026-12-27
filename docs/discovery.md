@@ -13,7 +13,7 @@
 | In-Scope (V1 Pilot) | Out-of-Scope / Non-Scope (V1) |
 |---|---|
 | Multilingual chat recovery (`en`, `hinglish`, `hi`, `ta`) for 5 NDR reason codes | **Outbound voice recovery** (AI/IVR phone calls) |
-| Reattempt scheduling, address + pincode fixes, COD→prepaid links, RTO confirmation | **Per-brand policy overrides** (custom discount/retry/escalation rules per D2C brand) |
+| Reattempt scheduling, address + pincode fixes, COD→prepaid links, RTO confirmation | **Per-brand policy overrides** *(originally out of scope for V1; default language, allowed slots, and reminder toggle were subsequently implemented in `brand_policies` / Settings)* |
 | Webhook ingest + paginated TMS polling, idempotent writes, outbox reconciliation | Live courier-app GPS routing or mid-trip slot changes |
 | `STOP` opt-out, 1-reminder cap, PII scrubbing, Ops Console with human takeover | Refund/discount/cashback issuance or payment gateway hosting |
 
@@ -48,7 +48,7 @@
 | **Sunday / unserviceable pincode** | `422` failures waste attempts and frustrate customers. | Local IST/Sunday check (`core/dates.py`) and pre-write pincode serviceability lookup. |
 | **LLM hallucinations / false promises** | Brand penalties or fabricated payment links/offers. | Deterministic intent guards, official TMS URLs only, outbound `contains_forbidden_promise()` filter. |
 | **PII exposure** | Legal/compliance breach via external LLM or logs. | `mask_text_for_llm()` and `scrub_secrets_and_phones()` strip phones, emails, tokens, and flat/house details. |
-| **Render Free worker limitation** | No dedicated always-on background worker dyno; cold starts delay polling/retries. | Run lightweight in-process/scheduled poll & outbox drain loops with PG state so restarts lose zero work; upgrade to dedicated worker for prod. |
+| **Render Free worker limitation** | No dedicated always-on background worker dyno; sleeps after inactivity. | `ENABLE_EMBEDDED_WORKER=true` runs the same `SKIP LOCKED` outbox and 60s NDR poll loop inside the API while awake; upgrade to dedicated Starter worker for 24/7 operation. |
 
 ## 6. Unit Economics & Metric Separation
 
