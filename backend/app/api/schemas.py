@@ -64,3 +64,13 @@ class SandboxSeedRequest(BaseModel):
     language: Literal["en", "hi", "hinglish", "ta"] = "en"
     customer_name: str = "Demo Customer"
     start_chat: bool = True
+
+
+class BrandPolicyUpdateRequest(BaseModel):
+    default_language: Literal["en", "hi", "hinglish", "ta"] = "en"
+    allowed_slots: list[Literal["morning", "afternoon", "evening"]] = Field(
+        default_factory=lambda: ["morning", "afternoon", "evening"],
+        min_length=1,
+        max_length=3,
+    )
+    reminder_enabled: bool = True

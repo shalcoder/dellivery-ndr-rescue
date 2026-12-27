@@ -17,6 +17,15 @@ export interface AllowedDate {
   weekday: string
 }
 
+export interface BrandPolicy {
+  brand: string
+  default_language: 'en' | 'hi' | 'hinglish' | 'ta'
+  allowed_slots: ('morning' | 'afternoon' | 'evening')[]
+  reminder_enabled: boolean
+  is_custom: boolean
+  updated_at: string | null
+}
+
 export interface ShipmentSummary {
   awb: string
   ndr_id: string | null

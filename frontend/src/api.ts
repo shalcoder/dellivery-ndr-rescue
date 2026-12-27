@@ -1,5 +1,6 @@
 import type {
   AllowedDate,
+  BrandPolicy,
   ConversationDetail,
   EvalReport,
   HealthResponse,
@@ -139,4 +140,17 @@ export const api = {
       `/api/pincodes/${encodeURIComponent(pincode)}`,
     ),
   evalReport: () => request<EvalReport>('/api/ops/eval-report'),
+  brandPolicies: () => request<{ policies: BrandPolicy[] }>('/api/ops/brands/policies'),
+  updateBrandPolicy: (
+    brand: string,
+    body: {
+      default_language: BrandPolicy['default_language']
+      allowed_slots: BrandPolicy['allowed_slots']
+      reminder_enabled: boolean
+    },
+  ) =>
+    request<BrandPolicy>(`/api/ops/brands/${encodeURIComponent(brand)}/policy`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
 }

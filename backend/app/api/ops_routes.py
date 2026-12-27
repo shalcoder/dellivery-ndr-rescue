@@ -15,6 +15,7 @@ from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.api.schemas import (
+    BrandPolicyUpdateRequest,
     OpsReplyRequest,
     PollTmsRequest,
     SandboxSeedRequest,
@@ -27,7 +28,15 @@ from app.core.config import get_settings
 from app.core.dates import allowed_reattempt_dates, format_date_human, today_ist
 from app.core.privacy import mask_address
 from app.core.security import decrypt_secret, encrypt_secret, hash_api_key
-from app.db.models import Conversation, OutboxJob, Shipment, SyncCursor, TimelineEvent, TmsOperation
+from app.db.models import (
+    BrandPolicy,
+    Conversation,
+    OutboxJob,
+    Shipment,
+    SyncCursor,
+    TimelineEvent,
+    TmsOperation,
+)
 from app.db.session import get_db
 from app.tms.client import HttpxTmsClient
 from app.tms.operations import poll_open_ndrs, upsert_shipment_from_tms
@@ -803,6 +812,80 @@ def list_outbox_jobs(
             }
             for j in jobs
         ],
+    }
+
+
+@router.get("/ops/brands/policies", dependencies=[Depends(_verify_ops_auth)])
+def list_brand_policies(db: Session = Depends(get_db)) -> dict[str, Any]:
+    shipment_brands = {
+        b for b in db.execute(select(Shipment.brand).distinct()).scalars().all() if b
+    }
+    rows = {
+        p.brand: p for p in db.execute(select(BrandPolicy)).scalars().all()
+    }
+    all_brands = sorted(shipment_brands | set(rows.keys()))
+    policies = []
+    for brand in all_brands:
+        p = rows.get(brand)
+        if p is None:
+            policies.append(
+                {
+                    "brand": brand,
+                    "default_language": "en",
+                    "allowed_slots": ["morning", "afternoon", "evening"],
+                    "reminder_enabled": True,
+                    "is_custom": False,
+                    "updated_at": None,
+                }
+            )
+        else:
+            policies.append(
+                {
+                    "brand": p.brand,
+                    "default_language": p.default_language,
+                    "allowed_slots": list(p.allowed_slots_json or ["morning", "afternoon", "evening"]),
+                    "reminder_enabled": bool(p.reminder_enabled),
+                    "is_custom": True,
+                    "updated_at": p.updated_at.isoformat() if p.updated_at else None,
+                }
+            )
+    return {"policies": policies}
+
+
+@router.put("/ops/brands/{brand}/policy", dependencies=[Depends(_verify_ops_auth), Depends(_ops_mutation_rate_limit)])
+def update_brand_policy(
+    brand: str,
+    payload: BrandPolicyUpdateRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    clean_brand = brand.strip()
+    if not clean_brand:
+        raise HTTPException(status_code=400, detail="Brand name is required")
+    deduped_slots = list(dict.fromkeys(payload.allowed_slots))
+    now = datetime.now(timezone.utc)
+    policy = db.execute(select(BrandPolicy).where(BrandPolicy.brand == clean_brand)).scalar_one_or_none()
+    if policy is None:
+        policy = BrandPolicy(
+            brand=clean_brand,
+            default_language=payload.default_language,
+            allowed_slots_json=deduped_slots,
+            reminder_enabled=payload.reminder_enabled,
+            updated_at=now,
+        )
+        db.add(policy)
+    else:
+        policy.default_language = payload.default_language
+        policy.allowed_slots_json = deduped_slots
+        policy.reminder_enabled = payload.reminder_enabled
+        policy.updated_at = now
+    db.commit()
+    return {
+        "brand": policy.brand,
+        "default_language": policy.default_language,
+        "allowed_slots": list(policy.allowed_slots_json),
+        "reminder_enabled": bool(policy.reminder_enabled),
+        "is_custom": True,
+        "updated_at": policy.updated_at.isoformat() if policy.updated_at else None,
     }
 
 

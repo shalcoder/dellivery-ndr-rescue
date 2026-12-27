@@ -273,3 +273,17 @@ class RateLimitEntry(Base):
         String(32), ForeignKey("rate_limit_buckets.key_id", ondelete="CASCADE"), index=True, nullable=False
     )
     acquired_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
+
+
+class BrandPolicy(Base):
+    __tablename__ = "brand_policies"
+
+    brand: Mapped[str] = mapped_column(String(128), primary_key=True)
+    default_language: Mapped[str] = mapped_column(String(16), default="en", nullable=False)
+    allowed_slots_json: Mapped[list[str]] = mapped_column(
+        JSON, default=lambda: ["morning", "afternoon", "evening"], nullable=False
+    )
+    reminder_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )

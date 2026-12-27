@@ -1,24 +1,30 @@
 import { useEffect, useState } from 'react'
-import { Bell, Globe, Lock, ShieldCheck, Store } from 'lucide-react'
+import { Bell, Check, Globe, Lock, Save, ShieldCheck, Store } from 'lucide-react'
 import { api } from '@/api'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import type { AllowedDate, HealthResponse } from '@/types'
+import type { AllowedDate, BrandPolicy, HealthResponse } from '@/types'
 
 interface SettingsViewProps {
   health: HealthResponse | null
 }
 
+const ALL_SLOTS: ('morning' | 'afternoon' | 'evening')[] = ['morning', 'afternoon', 'evening']
+
 export function SettingsView({ health }: SettingsViewProps) {
-  const [brands, setBrands] = useState<string[]>([])
+  const [policies, setPolicies] = useState<BrandPolicy[]>([])
+  const [savingBrand, setSavingBrand] = useState<string | null>(null)
+  const [savedBrand, setSavedBrand] = useState<string | null>(null)
+  const [policyError, setPolicyError] = useState<string | null>(null)
   const [dates, setDates] = useState<AllowedDate[]>([])
   const [slots, setSlots] = useState<string[]>([])
 
   useEffect(() => {
     api
-      .shipments({ per_page: 1 })
-      .then((res) => setBrands(res.brands))
-      .catch(() => {})
+      .brandPolicies()
+      .then((res) => setPolicies(res.policies))
+      .catch((err) => setPolicyError(err instanceof Error ? err.message : 'Failed to load brand policies'))
     api
       .dates()
       .then((d) => {
@@ -28,12 +34,49 @@ export function SettingsView({ health }: SettingsViewProps) {
       .catch(() => {})
   }, [])
 
+  function updateLocalPolicy(brand: string, patch: Partial<BrandPolicy>) {
+    setPolicies((prev) => prev.map((p) => (p.brand === brand ? { ...p, ...patch } : p)))
+  }
+
+  function toggleSlot(brand: string, slot: 'morning' | 'afternoon' | 'evening') {
+    setPolicies((prev) =>
+      prev.map((p) => {
+        if (p.brand !== brand) return p
+        const exists = p.allowed_slots.includes(slot)
+        if (exists && p.allowed_slots.length === 1) return p // require at least one slot
+        const next = exists
+          ? p.allowed_slots.filter((s) => s !== slot)
+          : ALL_SLOTS.filter((s) => s === slot || p.allowed_slots.includes(s))
+        return { ...p, allowed_slots: next }
+      }),
+    )
+  }
+
+  async function savePolicy(policy: BrandPolicy) {
+    setSavingBrand(policy.brand)
+    setPolicyError(null)
+    try {
+      const updated = await api.updateBrandPolicy(policy.brand, {
+        default_language: policy.default_language,
+        allowed_slots: policy.allowed_slots,
+        reminder_enabled: policy.reminder_enabled,
+      })
+      setPolicies((prev) => prev.map((p) => (p.brand === policy.brand ? updated : p)))
+      setSavedBrand(policy.brand)
+      window.setTimeout(() => setSavedBrand((b) => (b === policy.brand ? null : b)), 1800)
+    } catch (err) {
+      setPolicyError(err instanceof Error ? err.message : 'Failed to save policy')
+    } finally {
+      setSavingBrand(null)
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div>
         <h2 className="text-xl font-semibold tracking-tight text-foreground">Settings & Policies</h2>
         <p className="mt-0.5 text-xs text-muted-foreground">
-          Live backend-enforced recovery rules, active brands, and environment-managed integrations. No secrets are exposed in the browser.
+          Live backend-enforced recovery rules, editable per-brand policies, and environment-managed integrations. No secrets are exposed in the browser.
         </p>
       </div>
 
@@ -62,14 +105,14 @@ export function SettingsView({ health }: SettingsViewProps) {
           <CardHeader className="flex flex-row items-center justify-between border-b border-border/70 pb-3">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-teal-700" />
-              <CardTitle className="text-sm font-semibold">Recovery Policies</CardTitle>
+              <CardTitle className="text-sm font-semibold">Global Recovery Guardrails</CardTitle>
             </div>
             <Badge variant="outline" className="text-[10px]">Read-only</Badge>
           </CardHeader>
           <CardContent className="space-y-2.5 pt-4 text-xs">
             <SettingRow label="Reattempt Window" value="Today to +3 days (IST), no Sundays" />
             <SettingRow label="Allowed Dates (Next)" value={dates.map((d) => d.date).join(', ') || '—'} mono />
-            <SettingRow label="Delivery Slots" value={slots.join(' · ') || 'morning · afternoon · evening'} />
+            <SettingRow label="Global Delivery Slots" value={slots.join(' · ') || 'morning · afternoon · evening'} />
             <SettingRow label="Pincode Validation" value="Mandatory live TMS check" />
             <SettingRow label="Promised Discounts/Refunds" value="Blocked by policy guard" />
           </CardContent>
@@ -82,14 +125,14 @@ export function SettingsView({ health }: SettingsViewProps) {
               <Bell className="h-4 w-4 text-amber-700" />
               <CardTitle className="text-sm font-semibold">Reminder Configuration</CardTitle>
             </div>
-            <Badge variant="outline" className="text-[10px]">Read-only</Badge>
+            <Badge variant="outline" className="text-[10px]">Hard cap</Badge>
           </CardHeader>
           <CardContent className="space-y-2.5 pt-4 text-xs">
             <SettingRow label="Max Reminders / Conversation" value="1 (strictly enforced)" />
             <SettingRow label="Post-limit Action" value="Escalate to Operations Desk" />
             <SettingRow label="STOP Opt-Out Override" value="Suppresses all reminders" />
             <p className="pt-1 text-[11px] text-muted-foreground">
-              Runtime editing of reminder thresholds is unavailable because this policy is enforced deterministically in the backend orchestrator.
+              Individual brands can disable reminders below, but no brand can exceed the global hard cap of 1 reminder per conversation.
             </p>
           </CardContent>
         </Card>
@@ -112,38 +155,131 @@ export function SettingsView({ health }: SettingsViewProps) {
               ))}
             </div>
             <p className="text-[11px] text-muted-foreground">
-              Conversations dynamically match customer script on every inbound turn and respond in the corresponding native script.
+              Conversations use the brand default language when customer preference is unset, and dynamically match customer script on every inbound turn.
             </p>
           </CardContent>
         </Card>
 
-        {/* Brand Configuration */}
+        {/* Per-Brand Policy Overrides (Backed by PostgreSQL brand_policies) */}
         <Card className="shadow-none lg:col-span-2">
           <CardHeader className="flex flex-row items-center justify-between border-b border-border/70 pb-3">
             <div className="flex items-center gap-2">
               <Store className="h-4 w-4 text-slate-700" />
-              <CardTitle className="text-sm font-semibold">Active D2C Brands</CardTitle>
+              <CardTitle className="text-sm font-semibold">Per-Brand Recovery Policies</CardTitle>
             </div>
-            <Badge variant="secondary" className="text-[10px]">{brands.length} synced</Badge>
+            <Badge variant="success" className="text-[10px]">{policies.length} brands</Badge>
           </CardHeader>
           <CardContent className="pt-4">
-            {brands.length === 0 ? (
-              <p className="text-xs text-muted-foreground">No brands synced yet.</p>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {brands.map((b) => (
-                  <span
-                    key={b}
-                    className="rounded-md border border-border bg-muted/40 px-2.5 py-1 text-xs font-medium text-foreground"
-                  >
-                    {b}
-                  </span>
-                ))}
+            {policyError && (
+              <div className="mb-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                {policyError}
               </div>
             )}
-            <p className="mt-3 text-[11px] text-muted-foreground">
-              Per-brand custom override editing is unavailable in the current backend API. Brands inherit global recovery, SLA, and consent policies.
-            </p>
+            {policies.length === 0 ? (
+              <p className="text-xs text-muted-foreground">No brands synced yet.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[640px] text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-border text-[11px] text-muted-foreground">
+                      <th className="py-2 pr-3 font-medium">Brand</th>
+                      <th className="py-2 pr-3 font-medium">Default Language</th>
+                      <th className="py-2 pr-3 font-medium">Allowed Slots</th>
+                      <th className="py-2 pr-3 font-medium">Reminders (max 1)</th>
+                      <th className="py-2 text-right font-medium">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/60">
+                    {policies.map((p) => (
+                      <tr key={p.brand}>
+                        <td className="py-2.5 pr-3 font-medium text-foreground">
+                          <div className="flex items-center gap-2">
+                            <span>{p.brand}</span>
+                            {p.is_custom && (
+                              <Badge variant="secondary" className="text-[9px]">Custom</Badge>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <select
+                            aria-label={`${p.brand} default language`}
+                            value={p.default_language}
+                            onChange={(e) =>
+                              updateLocalPolicy(p.brand, {
+                                default_language: e.target.value as BrandPolicy['default_language'],
+                              })
+                            }
+                            className="rounded-md border border-input bg-background px-2 py-1 text-xs text-foreground"
+                          >
+                            <option value="en">English (en)</option>
+                            <option value="hinglish">Hinglish</option>
+                            <option value="hi">Hindi (hi)</option>
+                            <option value="ta">Tamil (ta)</option>
+                          </select>
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <div className="flex flex-wrap gap-1.5">
+                            {ALL_SLOTS.map((slot) => {
+                              const active = p.allowed_slots.includes(slot)
+                              return (
+                                <button
+                                  key={slot}
+                                  type="button"
+                                  onClick={() => toggleSlot(p.brand, slot)}
+                                  className={`cursor-pointer rounded border px-2 py-0.5 text-[11px] font-medium capitalize transition-colors ${
+                                    active
+                                      ? 'border-teal-600 bg-teal-50 text-teal-800'
+                                      : 'border-border bg-card text-muted-foreground hover:bg-muted'
+                                  }`}
+                                >
+                                  {slot}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={p.reminder_enabled}
+                              onChange={(e) =>
+                                updateLocalPolicy(p.brand, { reminder_enabled: e.target.checked })
+                              }
+                              className="h-3.5 w-3.5 rounded border-border accent-teal-700"
+                            />
+                            <span className="text-[11px] text-foreground">
+                              {p.reminder_enabled ? 'Enabled' : 'Disabled'}
+                            </span>
+                          </label>
+                        </td>
+                        <td className="py-2.5 text-right">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 gap-1 px-2.5 text-[11px]"
+                            disabled={savingBrand === p.brand}
+                            onClick={() => void savePolicy(p)}
+                          >
+                            {savedBrand === p.brand ? (
+                              <>
+                                <Check className="h-3 w-3 text-emerald-600" />
+                                Saved
+                              </>
+                            ) : (
+                              <>
+                                <Save className="h-3 w-3" />
+                                {savingBrand === p.brand ? 'Saving...' : 'Save'}
+                              </>
+                            )}
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </CardContent>
         </Card>
       </div>

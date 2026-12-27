@@ -20,7 +20,15 @@ from app.core.dates import (
 from app.core.logging import get_logger
 from app.core.privacy import contains_forbidden_promise, redact_for_storage_log
 from app.core.security import decrypt_secret, encrypt_secret, hash_api_key
-from app.db.models import AuditLog, Conversation, Message, OptOut, Shipment, TimelineEvent
+from app.db.models import (
+    AuditLog,
+    BrandPolicy,
+    Conversation,
+    Message,
+    OptOut,
+    Shipment,
+    TimelineEvent,
+)
 from app.tms.client import HttpxTmsClient, TmsClientProtocol
 from app.tms.operations import TmsOperationExecutor, upsert_shipment_from_tms
 from app.tms.outbox import enqueue_tms_write_job, flush_outbox_job
@@ -188,7 +196,15 @@ class ConversationOrchestrator:
             include_phone=not is_eval,
         )
 
-        lang = shipment.preferred_language if shipment.preferred_language in tpl.LANG_SET else "en"
+        brand_policy = db.execute(
+            select(BrandPolicy).where(BrandPolicy.brand == shipment.brand)
+        ).scalar_one_or_none()
+        if shipment.preferred_language in tpl.LANG_SET:
+            lang = shipment.preferred_language
+        elif brand_policy and brand_policy.default_language in tpl.LANG_SET:
+            lang = brand_policy.default_language
+        else:
+            lang = "en"
         reason_code = normalize_reason_code(shipment.reason_code)
         conv_id = _new_conversation_id()
 
@@ -575,6 +591,19 @@ class ConversationOrchestrator:
             msg = _record_message(db, conv.id, "agent", reply, {"missing": "slot"}, language=lang)
             return [msg.text]
 
+        brand_policy = db.execute(
+            select(BrandPolicy).where(BrandPolicy.brand == shipment.brand)
+        ).scalar_one_or_none()
+        allowed_slots = list(brand_policy.allowed_slots_json) if brand_policy and brand_policy.allowed_slots_json else ["morning", "afternoon", "evening"]
+        if chosen_slot not in allowed_slots:
+            collected.pop("slot", None)
+            conv.collected_data_json = collected
+            _set_state(conv, ConversationState.AWAITING_SLOT)
+            slots_text = " / ".join(allowed_slots)
+            reply = f"{chosen_slot.title()} slot is not available for {shipment.brand}. Please choose: {slots_text}."
+            msg = _record_message(db, conv.id, "agent", reply, {"validation_error": "SLOT_NOT_ALLOWED"}, language=lang)
+            return [msg.text]
+
         conv.pending_action_json = {
             "action": "reattempt",
             "date": chosen_date.isoformat(),
@@ -936,6 +965,12 @@ class ConversationOrchestrator:
             return {"sent": False, "reason": "human_takeover", "state": conv.state, "messages": []}
         if conv.state in (ConversationState.RESOLVED.value, ConversationState.CLOSED_POLITELY.value):
             return {"sent": False, "reason": "already_closed", "state": conv.state, "messages": []}
+
+        brand_policy = db.execute(
+            select(BrandPolicy).where(BrandPolicy.brand == shipment.brand)
+        ).scalar_one_or_none()
+        if brand_policy is not None and not brand_policy.reminder_enabled:
+            return {"sent": False, "reason": "brand_reminders_disabled", "state": conv.state, "messages": []}
 
         if conv.reminder_count >= 1:
             _set_state(conv, ConversationState.ESCALATED_OPS)

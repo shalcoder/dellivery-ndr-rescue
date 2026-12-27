@@ -35,7 +35,7 @@ def test_alembic_upgrade_downgrade_parity(tmp_path: Path, monkeypatch: pytest.Mo
         actual_tables = set(inspector.get_table_names()) - {"alembic_version"}
         expected_tables = set(Base.metadata.tables.keys())
         assert actual_tables == expected_tables
-        assert len(expected_tables) == 11
+        assert len(expected_tables) == 12
 
         for table_name, table in Base.metadata.tables.items():
             actual_cols = {col["name"] for col in inspector.get_columns(table_name)}
