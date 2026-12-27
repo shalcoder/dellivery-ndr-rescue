@@ -172,11 +172,16 @@ def _install_signal_handlers(stop_event: asyncio.Event) -> None:
             signal.signal(sig, _trigger_stop)
 
 
-async def run_worker(stop_event: asyncio.Event | None = None) -> None:
+async def run_worker(
+    stop_event: asyncio.Event | None = None,
+    *,
+    install_signals: bool = True,
+) -> None:
     settings = get_settings()
     configure_logging(settings.log_level)
     stop = stop_event or asyncio.Event()
-    _install_signal_handlers(stop)
+    if install_signals:
+        _install_signal_handlers(stop)
 
     worker_id = f"worker-{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:6]}"
     logger.info(

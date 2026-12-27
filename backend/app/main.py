@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -37,13 +38,35 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     validate_production_config(settings)
     if get_engine().dialect.name != "postgresql":
         init_db()
+
+    stop_event = asyncio.Event()
+    worker_task: asyncio.Task[None] | None = None
+    if settings.enable_embedded_worker:
+        from app.worker import run_worker
+
+        worker_task = asyncio.create_task(run_worker(stop_event=stop_event, install_signals=False))
+        logger.info("embedded_worker_enabled")
+
     logger.info(
         "service_started",
         env=settings.app_env,
         eval_endpoints_enabled=settings.enable_eval_endpoints,
         llm_provider=settings.llm_provider,
+        embedded_worker=settings.enable_embedded_worker,
     )
-    yield
+    try:
+        yield
+    finally:
+        if worker_task is not None:
+            stop_event.set()
+            try:
+                await asyncio.wait_for(worker_task, timeout=10.0)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                worker_task.cancel()
+                try:
+                    await worker_task
+                except asyncio.CancelledError:
+                    pass
 
 
 def create_app() -> FastAPI:

@@ -425,3 +425,46 @@ def test_eval_endpoints_complete_outbox_synchronously_before_returning(
         assert job.completed_at is not None
         assert job.tms_operation_id == op.id
         assert op.status == "succeeded"
+
+
+def test_embedded_worker_starts_and_stops_cleanly_in_lifespan(
+    tmp_path: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+    from pathlib import Path
+
+    from app.core.config import get_settings
+    from app.db.session import configure_database, init_db
+    from app.main import create_app
+    from tests.conftest import TEST_OPS_TOKEN
+
+    db_file = Path(str(tmp_path)) / "embedded_worker.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("OPS_API_TOKEN", TEST_OPS_TOKEN)
+    monkeypatch.setenv("ENABLE_EMBEDDED_WORKER", "true")
+    monkeypatch.setenv("WORKER_POLL_INTERVAL_SECONDS", "0.2")
+    monkeypatch.setenv("WORKER_NDR_POLL_INTERVAL_SECONDS", "0.0")
+    get_settings.cache_clear()
+    engine = configure_database(f"sqlite:///{db_file}")
+    init_db(engine)
+
+    with TestClient(create_app()) as tc:
+        deadline = time.monotonic() + 5.0
+        health = {}
+        while time.monotonic() < deadline:
+            health = tc.get("/api/health").json()
+            if health.get("worker_last_heartbeat"):
+                break
+            time.sleep(0.15)
+        assert health.get("worker_healthy") is True
+        assert health.get("worker_status") == "running"
+        assert health.get("worker_last_heartbeat") is not None
+
+    with get_session_factory()() as db:
+        status_row = db.execute(
+            select(SyncCursor).where(SyncCursor.key == "worker_status")
+        ).scalar_one_or_none()
+        assert status_row is not None and status_row.value == "stopped"
+
+    get_settings.cache_clear()
