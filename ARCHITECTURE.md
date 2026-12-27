@@ -128,7 +128,7 @@ dellivery-ndr-rescue/
 
 ---
 
-## 4. Data Model (11 Tables, Managed via Alembic)
+## 4. Data Model (12 Tables, Managed via Alembic)
 
 All schema changes are managed in `backend/alembic/versions/` against `Base.metadata` in `backend/app/db/models.py`:
 
