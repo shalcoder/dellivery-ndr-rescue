@@ -373,8 +373,11 @@ def parse_customer_turn_deterministic(
 
     # 5. Confirmation / Denial when awaiting confirmation
     if current_state == "AWAITING_CONFIRMATION":
-        if CONFIRM_RE.match(clean):
-            return ParsedTurn(intent="confirm", language=lang, confidence=0.96)
+        if CONFIRM_RE.match(clean) or (
+            re.search(r"(?i)^\s*(?:yes|yeah|yep|ok|okay|haan|han|हाँ|ஆம்)\b.*\b(?:confirm|correct|proceed|go\s+ahead|cancel|rto|schedule|update|send|सही|पुष्टि|சரி|உறுதி)", clean)
+            and not re.search(r"(?i)\b(?:not|don't|do\s+not|no|nahi|wrong|change|morning|afternoon|evening|tomorrow|today)\b", clean)
+        ):
+            return ParsedTurn(intent="confirm", language=lang, confidence=0.95)
         if DENY_RE.match(clean):
             return ParsedTurn(intent="deny", language=lang, confidence=0.95)
 

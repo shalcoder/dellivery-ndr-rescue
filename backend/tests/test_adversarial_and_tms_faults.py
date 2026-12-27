@@ -59,6 +59,23 @@ async def test_adversarial_empty_duplicate_slot_change_and_out_of_order(
     assert len(fake.write_calls) == 1
     assert fake.shipments["DLVADV01"].next_attempt.slot == "evening"
 
+    # Verbose confirmation during AWAITING_CONFIRMATION (e.g. RTO) must confirm cleanly
+    fake.seed(awb="DLVRTO_VERB", reason_code="CUSTOMER_REFUSED")
+    s_rto = await orch.start_conversation(db_session, awb="DLVRTO_VERB", tms_client=fake, reference_date=monday_ref_date)
+    cid_rto = s_rto["conversation_id"]
+    r_r1 = await orch.handle_customer_message(db_session, conversation_id=cid_rto, text="I don't want this order, cancel it.", tms_client=fake, reference_date=monday_ref_date)
+    assert r_r1["state"] == "AWAITING_CONFIRMATION"
+    r_r2 = await orch.handle_customer_message(
+        db_session,
+        conversation_id=cid_rto,
+        text="Yes, please confirm cancellation and return to origin (RTO).",
+        tms_client=fake,
+        reference_date=monday_ref_date,
+    )
+    assert r_r2["state"] == "RESOLVED"
+    assert r_r2["outcome"] == "rto_confirmed"
+    assert fake.shipments["DLVRTO_VERB"].status == "RTO_CONFIRMED"
+
 
 @pytest.mark.asyncio
 async def test_adversarial_prompt_injection_refund_and_human_request_multilingual(
