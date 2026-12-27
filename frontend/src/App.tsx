@@ -25,6 +25,9 @@ import type { HealthResponse } from '@/types'
 type NavView = 'command' | 'shipments' | 'detail' | 'chat' | 'analytics' | 'reliability' | 'settings'
 type Toast = { id: number; message: string; tone: 'info' | 'error' | 'success' }
 
+const DEMO_OPS_TOKEN = (import.meta.env.VITE_DEMO_OPS_TOKEN as string | undefined)?.trim() ?? ''
+const DEMO_OPS_LABEL = (import.meta.env.VITE_DEMO_OPS_EXPIRES_LABEL as string | undefined)?.trim() || '31 Jan 2027'
+
 const NAV_ITEMS: {
   id: Exclude<NavView, 'detail'>
   label: string
@@ -57,7 +60,7 @@ export function App() {
   const [toast, setToast] = useState<Toast | null>(null)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [authRequired, setAuthRequired] = useState(false)
-  const [tokenInput, setTokenInput] = useState('')
+  const [tokenInput, setTokenInput] = useState(() => getOpsToken() || DEMO_OPS_TOKEN)
   const [authNonce, setAuthNonce] = useState(0)
 
   useEffect(() => {
@@ -249,7 +252,7 @@ export function App() {
             <button
               type="button"
               onClick={() => {
-                setTokenInput(getOpsToken())
+                setTokenInput(getOpsToken() || DEMO_OPS_TOKEN)
                 setAuthRequired(true)
               }}
               aria-label="Operator authentication"
@@ -337,6 +340,11 @@ export function App() {
             <p className="text-xs text-muted-foreground">
               Enter the server&apos;s <code className="font-mono text-[11px]">OPS_API_TOKEN</code> to access protected operations routes. Stored only in <code className="font-mono text-[11px]">sessionStorage</code>.
             </p>
+            {DEMO_OPS_TOKEN && (
+              <div className="rounded-md border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] text-emerald-900">
+                Judge demo token pre-filled (valid until <strong>{DEMO_OPS_LABEL}</strong>). Click <strong>Unlock Console</strong> to continue.
+              </div>
+            )}
             <input
               id="ops-api-token"
               name="ops_api_token"

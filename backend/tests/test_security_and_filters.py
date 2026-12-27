@@ -290,3 +290,32 @@ def test_shipments_state_filter_sql_pagination_and_multi_conversation(client: Te
     ob_data = ob.json()
     assert ob_data["counts"]["dead_letter"] == 1
     assert ob_data["jobs"][0]["awb"] == "DLVRES00"
+
+
+def test_time_bounded_judge_ops_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    judge_tok = "judge-demo-token-0123456789"
+    future_exp = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+    past_exp = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+
+    # Valid before expiry
+    monkeypatch.setenv("JUDGE_OPS_TOKEN", judge_tok)
+    monkeypatch.setenv("JUDGE_OPS_TOKEN_EXPIRES_AT", future_exp)
+    tc_valid = _make_app_client(tmp_path, monkeypatch, ops_token=TEST_OPS_TOKEN)
+    with tc_valid:
+        assert tc_valid.get("/api/metrics", headers={"Authorization": f"Bearer {judge_tok}"}).status_code == 200
+        assert tc_valid.get("/api/metrics", headers={"Authorization": f"Bearer {TEST_OPS_TOKEN}"}).status_code == 200
+        assert tc_valid.get("/api/metrics", headers={"Authorization": "Bearer wrong-token"}).status_code == 401
+
+    # Rejected after expiry while permanent OPS_API_TOKEN continues working
+    monkeypatch.setenv("JUDGE_OPS_TOKEN", judge_tok)
+    monkeypatch.setenv("JUDGE_OPS_TOKEN_EXPIRES_AT", past_exp)
+    get_settings.cache_clear()
+    assert tc_valid.get("/api/metrics", headers={"Authorization": f"Bearer {judge_tok}"}).status_code == 401
+    assert tc_valid.get("/api/metrics", headers={"Authorization": f"Bearer {TEST_OPS_TOKEN}"}).status_code == 200
+
+    # Rejected if expiry timestamp is missing
+    monkeypatch.setenv("JUDGE_OPS_TOKEN", judge_tok)
+    monkeypatch.setenv("JUDGE_OPS_TOKEN_EXPIRES_AT", "")
+    get_settings.cache_clear()
+    assert tc_valid.get("/api/metrics", headers={"Authorization": f"Bearer {judge_tok}"}).status_code == 401
+    get_settings.cache_clear()

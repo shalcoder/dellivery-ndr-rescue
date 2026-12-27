@@ -24,6 +24,8 @@ class Settings(BaseSettings):
 
     enable_eval_endpoints: bool = True
     ops_api_token: str = ""
+    judge_ops_token: str = ""
+    judge_ops_token_expires_at: str = ""
 
     tms_base_url: str = "https://d2fx6o52qv8n2b.cloudfront.net"
     tms_api_key: str = ""

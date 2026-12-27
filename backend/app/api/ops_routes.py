@@ -43,8 +43,12 @@ _OPS_MUTATION_RPM = 120
 
 def _verify_ops_auth(authorization: str | None = Header(default=None)) -> None:
     """Fail-closed Bearer authentication for operations endpoints."""
-    token = get_settings().ops_api_token.strip()
-    if not token:
+    settings = get_settings()
+    token = settings.ops_api_token.strip()
+    judge_token = settings.judge_ops_token.strip()
+    judge_expires_raw = settings.judge_ops_token_expires_at.strip()
+
+    if not token and not judge_token:
         raise HTTPException(
             status_code=401,
             detail="Operations API token is not configured",
@@ -57,12 +61,36 @@ def _verify_ops_auth(authorization: str | None = Header(default=None)) -> None:
             headers={"WWW-Authenticate": "Bearer"},
         )
     presented = authorization[7:].strip()
-    if not presented or not hmac.compare_digest(presented.encode("utf-8"), token.encode("utf-8")):
+    if not presented:
         raise HTTPException(
             status_code=401,
             detail="Invalid or missing operator token",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+    presented_bytes = presented.encode("utf-8")
+    if token and hmac.compare_digest(presented_bytes, token.encode("utf-8")):
+        return
+
+    if judge_token and judge_expires_raw:
+        try:
+            expires_at = datetime.fromisoformat(judge_expires_raw.replace("Z", "+00:00"))
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+        except ValueError:
+            expires_at = None
+        if (
+            expires_at is not None
+            and datetime.now(timezone.utc) <= expires_at
+            and hmac.compare_digest(presented_bytes, judge_token.encode("utf-8"))
+        ):
+            return
+
+    raise HTTPException(
+        status_code=401,
+        detail="Invalid or missing operator token",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 def _ops_mutation_rate_limit(request: Request) -> None:
