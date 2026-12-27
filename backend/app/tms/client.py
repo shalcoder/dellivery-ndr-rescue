@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import random
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any, Protocol
 
 import httpx
@@ -110,10 +112,18 @@ def _extract_error(response: httpx.Response) -> tuple[str, str, dict[str, Any]]:
 
 def _backoff_delay(attempt: int, retry_after_header: str | None = None) -> float:
     if retry_after_header:
+        raw = retry_after_header.strip()
         try:
-            return min(max(float(retry_after_header), 0.2), 15.0)
+            return min(max(float(raw), 0.1), 15.0)
         except ValueError:
-            pass
+            try:
+                target_dt = parsedate_to_datetime(raw)
+                if target_dt.tzinfo is None:
+                    target_dt = target_dt.replace(tzinfo=timezone.utc)
+                delta = (target_dt - datetime.now(timezone.utc)).total_seconds()
+                return min(max(delta, 0.1), 15.0)
+            except (TypeError, ValueError):
+                pass
     base = min(0.5 * (2**attempt), 8.0)
     jitter = random.uniform(0.05, 0.35)
     return base + jitter
@@ -225,7 +235,21 @@ class HttpxTmsClient:
                         body=body,
                     )
 
-                return resp.json()
+                try:
+                    data = resp.json()
+                except ValueError as exc:
+                    raise TmsApiError(
+                        "TMS returned malformed JSON response",
+                        status_code=resp.status_code,
+                        error_code="MALFORMED_RESPONSE",
+                    ) from exc
+                if not isinstance(data, dict):
+                    raise TmsApiError(
+                        "TMS returned unexpected JSON shape",
+                        status_code=resp.status_code,
+                        error_code="MALFORMED_RESPONSE",
+                    )
+                return data
 
         raise TmsApiError(f"TMS GET exhausted retries: {last_exc}", error_code="RETRY_EXHAUSTED")
 
@@ -314,7 +338,21 @@ class HttpxTmsClient:
                         body=body,
                     )
 
-                return resp.json()
+                try:
+                    data = resp.json()
+                except ValueError as exc:
+                    raise TmsAmbiguousWriteError(
+                        "TMS write returned malformed JSON; outcome unknown",
+                        idempotency_key=idempotency_key,
+                        last_status_code=resp.status_code,
+                    ) from exc
+                if not isinstance(data, dict):
+                    raise TmsAmbiguousWriteError(
+                        "TMS write returned unexpected JSON shape; outcome unknown",
+                        idempotency_key=idempotency_key,
+                        last_status_code=resp.status_code,
+                    )
+                return data
 
         raise TmsApiError("TMS write rate limit retries exhausted", status_code=429, error_code="RATE_LIMITED")
 
@@ -456,15 +494,24 @@ class HttpxTmsClient:
         ) as client:
             for attempt in range(self.max_retries + 1):
                 await self.rate_limiter.acquire(self.key_id)
-                resp = await client.post(
-                    "/v1/sandbox/ndr",
-                    json={
-                        "reason_code": reason_code,
-                        "language": language,
-                        "customer_name": customer_name,
-                    },
-                    headers=self._headers(correlation_id=correlation_id),
-                )
+                try:
+                    resp = await client.post(
+                        "/v1/sandbox/ndr",
+                        json={
+                            "reason_code": reason_code,
+                            "language": language,
+                            "customer_name": customer_name,
+                        },
+                        headers=self._headers(correlation_id=correlation_id),
+                    )
+                except (httpx.TimeoutException, httpx.TransportError) as exc:
+                    if attempt < self.max_retries:
+                        await asyncio.sleep(_backoff_delay(attempt))
+                        continue
+                    raise TmsApiError(
+                        f"Sandbox NDR transport error: {type(exc).__name__}",
+                        error_code="TRANSPORT_ERROR",
+                    ) from exc
                 if resp.status_code == 429 or resp.status_code >= 500:
                     if attempt < self.max_retries:
                         await asyncio.sleep(_backoff_delay(attempt, resp.headers.get("Retry-After")))

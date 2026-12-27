@@ -6,22 +6,36 @@ from typing import Any
 
 import structlog
 
-from app.core.privacy import scrub_secrets_and_phones
+from app.core.privacy import scrub_for_logs
 
 SENSITIVE_KEYS = frozenset(
     {
         "phone",
         "customer_phone",
+        "customer_name",
         "address",
         "line1",
         "address_line1",
+        "landmark",
+        "address_landmark",
+        "payment_link",
+        "payment_url",
         "message",
         "text",
         "raw_message",
         "customer_message",
         "tms_api_key",
+        "tms_key_enc",
         "api_key",
+        "ops_api_token",
+        "gemini_api_key",
+        "llm_api_key",
+        "database_url",
+        "secret_key",
         "authorization",
+        "cookie",
+        "x-api-key",
+        "x-goog-api-key",
         "token",
         "secret",
         "password",
@@ -31,7 +45,7 @@ SENSITIVE_KEYS = frozenset(
 
 def _scrub_value(value: Any) -> Any:
     if isinstance(value, str):
-        return scrub_secrets_and_phones(value)
+        return scrub_for_logs(value)
     if isinstance(value, dict):
         out: dict[str, Any] = {}
         for k, v in value.items():

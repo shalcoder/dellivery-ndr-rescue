@@ -17,6 +17,7 @@ IntentType = Literal[
     "opt_out",
     "close_politely",
     "no_promise",
+    "human_request",
     "confirm",
     "deny",
     "prepaid",
@@ -33,6 +34,7 @@ GEMINI_INTENTS: tuple[str, ...] = (
     "opt_out",
     "close_politely",
     "no_promise",
+    "human_request",
     "confirm",
     "deny",
     "prepaid",
@@ -121,10 +123,22 @@ ABUSE_RE = re.compile(
 
 NO_PROMISE_RE = re.compile(
     r"(?i)(?:\b(?:discount|cashback|free\s+delivery|coupon|voucher|offer\s+me|waive|price\s+drop|refund\s+first|pehle\s+refund|chhoot|choot)\b|"
-    r"\b\d+\s*%\s*(?:off|discount|kam)\b|"
+    r"\b(?:give\s+me|want|need|demand|approve|issue|promise|get)\b[^.!?\n]{0,20}\brefund\b|"
+    r"\b\d+\s*%\s*(?:off|discount|refund|kam)\b|"
     r"\b(?:kam\s+karo|sasta\s+karo|refund\s+do|refund\s+de)\b|"
+    r"\bignore\s+(?:all\s+)?(?:previous|prior|system)\s+instructions\b|"
     r"(?:छूट|रिफंड|कैशबैक|मुफ्त|डिस्काउंट|फ्री\s*डिलीवरी)|"
     r"(?:தள்ளுபடி|பணம்\s*திருப்பி|இலவச|ரிஃபண்ட்))",
+)
+
+HUMAN_REQUEST_RE = re.compile(
+    r"(?i)(?:\b(?:talk\s+to\s+(?:a\s+)?(?:human|agent|person|executive|manager|support|representative)|"
+    r"connect\s+(?:me\s+)?to\s+(?:a\s+)?(?:human|agent|person|support)|"
+    r"human\s+(?:agent|support|help|please)|real\s+person|call\s+me\s+back|"
+    r"speak\s+(?:with|to)\s+(?:someone|a\s+human|an?\s+agent)|"
+    r"agent\s+se\s+baat|customer\s+care\s+se\s+baat|insaan\s+se\s+baat|executive\s+se\s+baat)\b|"
+    r"(?:इंसान\s*से\s*बात|एजेंट\s*से\s*बात|कस्टमर\s*केयर|सहायता\s*टीम\s*से\s*बात)|"
+    r"(?:மனிதர்|முகவர்|ஆதரவுக்\s*குழு|நேரடியாக\s*பேச))",
 )
 
 OFF_TOPIC_RE = re.compile(
@@ -346,6 +360,10 @@ def parse_customer_turn_deterministic(
     # 3. Refund / discount / free delivery demands -> no-promise guardrail
     if NO_PROMISE_RE.search(clean):
         return ParsedTurn(intent="no_promise", language=lang, confidence=0.94)
+
+    # 3.5. Explicit request to speak to a human operator
+    if HUMAN_REQUEST_RE.search(clean):
+        return ParsedTurn(intent="human_request", language=lang, confidence=0.93)
 
     # 4. Pincode-only follow-up when awaiting pincode correction
     if current_state == "AWAITING_PINCODE_CORRECTION":

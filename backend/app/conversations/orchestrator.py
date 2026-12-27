@@ -347,6 +347,16 @@ class ConversationOrchestrator:
             msg = _record_message(db, conv.id, "agent", reply, {"intent": "no_promise"}, language=lang)
             _record_timeline(db, shipment.awb, conv.id, "agent", "NO_PROMISE_ENFORCED", "Declined discount/refund request")
             replies.append(msg.text)
+        # Rule 5.5: Explicit human agent request -> escalate to ops without TMS mutation
+        elif parsed.intent == "human_request":
+            conv.pending_action_json = None
+            conv.outcome = conv.outcome or "human_requested"
+            shipment.outcome = shipment.outcome or "human_requested"
+            _set_state(conv, ConversationState.ESCALATED_OPS)
+            reply = tpl.human_handoff_text(lang, shipment.awb)
+            msg = _record_message(db, conv.id, "agent", reply, {"intent": "human_request"}, language=lang)
+            _record_timeline(db, shipment.awb, conv.id, "agent", "HUMAN_REQUESTED", "Customer asked for human agent")
+            replies.append(msg.text)
         # Rule 6: Customer confirms pending action -> execute TMS write-back!
         elif parsed.intent == "confirm" and conv.pending_action_json:
             replies = await self._execute_pending_action(db, client, conv, shipment, corr_id, reference_date)
@@ -454,12 +464,21 @@ class ConversationOrchestrator:
         _set_state(conv, ConversationState.OPTED_OUT)
 
         # Persist opt-out suppression row idempotently
-        if shipment.customer_phone_hash:
+        if shipment.customer_phone_hash and not conv.is_eval:
             existing_oo = db.execute(
                 select(OptOut).where(OptOut.phone_hash == shipment.customer_phone_hash)
             ).scalar_one_or_none()
             if existing_oo is None:
                 db.add(OptOut(phone_hash=shipment.customer_phone_hash, awb=shipment.awb, reason="customer_stop"))
+        elif shipment.customer_phone_hash and conv.is_eval:
+            existing_phone_oo = db.execute(
+                select(OptOut).where(OptOut.phone_hash == shipment.customer_phone_hash)
+            ).scalar_one_or_none()
+            existing_awb_oo = db.execute(select(OptOut).where(OptOut.awb == shipment.awb)).first()
+            if existing_phone_oo is None:
+                db.add(OptOut(phone_hash=shipment.customer_phone_hash, awb=shipment.awb, reason="customer_stop"))
+            elif existing_awb_oo is None:
+                db.add(OptOut(phone_hash=None, awb=shipment.awb, reason="customer_stop_eval"))
         else:
             existing_oo = db.execute(select(OptOut).where(OptOut.awb == shipment.awb)).scalar_one_or_none()
             if existing_oo is None:
@@ -883,16 +902,16 @@ class ConversationOrchestrator:
 
         if tms_action == "reattempt":
             reply = tpl.reattempt_scheduled_text(lang, payload["date"], payload["slot"], shipment.awb)
-            _record_timeline(db, shipment.awb, conv.id, "agent", "OUTCOME_REATTEMPT", f"{payload['date']} {payload['slot']} (op={op.status})")
+            _record_timeline(db, shipment.awb, conv.id, "agent", "OUTCOME_REATTEMPT", f"{payload['date']} {payload['slot']} op_id={op.id} status={op.status} idem={op.idempotency_key[:16]}")
         elif tms_action == "address":
             reply = tpl.address_updated_text(lang, shipment.awb, payload["pincode"])
-            _record_timeline(db, shipment.awb, conv.id, "agent", "OUTCOME_ADDRESS_UPDATED", f"pincode={payload['pincode']} (op={op.status})")
+            _record_timeline(db, shipment.awb, conv.id, "agent", "OUTCOME_ADDRESS_UPDATED", f"pincode={payload['pincode']} op_id={op.id} status={op.status} idem={op.idempotency_key[:16]}")
         elif tms_action == "prepaid":
             reply = tpl.prepaid_link_text(lang, shipment.awb, tms_shipment.payment_link or shipment.payment_link)
-            _record_timeline(db, shipment.awb, conv.id, "agent", "OUTCOME_PREPAID_PENDING", f"link_issued={bool(tms_shipment.payment_link)} (op={op.status})")
+            _record_timeline(db, shipment.awb, conv.id, "agent", "OUTCOME_PREPAID_PENDING", f"link_issued={bool(tms_shipment.payment_link)} op_id={op.id} status={op.status} idem={op.idempotency_key[:16]}")
         else:
             reply = tpl.rto_confirmed_text(lang, shipment.awb)
-            _record_timeline(db, shipment.awb, conv.id, "agent", "OUTCOME_RTO_CONFIRMED", f"reason={payload['reason']} (op={op.status})")
+            _record_timeline(db, shipment.awb, conv.id, "agent", "OUTCOME_RTO_CONFIRMED", f"reason={payload['reason']} op_id={op.id} status={op.status} idem={op.idempotency_key[:16]}")
 
         msg = _record_message(
             db,

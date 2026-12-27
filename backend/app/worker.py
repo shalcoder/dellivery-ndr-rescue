@@ -60,16 +60,27 @@ async def wait_for_db_ready(
             await asyncio.sleep(poll_interval)
 
 
-def _update_worker_heartbeat(db: Session) -> None:
-    now = datetime.now(timezone.utc)
-    cursor = db.execute(
-        select(SyncCursor).where(SyncCursor.key == "worker_heartbeat")
-    ).scalar_one_or_none()
+def _upsert_cursor(db: Session, key: str, value: str, now: datetime) -> None:
+    cursor = db.execute(select(SyncCursor).where(SyncCursor.key == key)).scalar_one_or_none()
     if cursor is None:
-        db.add(SyncCursor(key="worker_heartbeat", value=now.isoformat(), updated_at=now))
+        db.add(SyncCursor(key=key, value=value, updated_at=now))
     else:
-        cursor.value = now.isoformat()
+        cursor.value = value
         cursor.updated_at = now
+
+
+def _update_worker_heartbeat(
+    db: Session,
+    *,
+    status: str = "running",
+    record_success: bool = False,
+) -> None:
+    now = datetime.now(timezone.utc)
+    iso = now.isoformat()
+    _upsert_cursor(db, "worker_heartbeat", iso, now)
+    _upsert_cursor(db, "worker_status", status, now)
+    if record_success:
+        _upsert_cursor(db, "worker_last_success", iso, now)
     db.commit()
 
 
@@ -136,7 +147,7 @@ async def run_worker_tick(
         new_last_ndr_poll = now_mono
 
     with session_factory() as db:
-        _update_worker_heartbeat(db)
+        _update_worker_heartbeat(db, status="running", record_success=(succeeded > 0 or ndr_polled))
 
     return {
         "reclaimed": reclaimed,
@@ -202,6 +213,11 @@ async def run_worker(stop_event: asyncio.Event | None = None) -> None:
         except asyncio.TimeoutError:
             pass
 
+    try:
+        with session_factory() as db:
+            _update_worker_heartbeat(db, status="stopped")
+    except Exception:
+        pass
     logger.info("worker_stopped", worker_id=worker_id)
 
 

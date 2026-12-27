@@ -9,15 +9,39 @@ import type {
 } from './types'
 
 const BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? ''
+const OPS_TOKEN_KEY = 'dlv_ops_token'
+
+export function getOpsToken(): string {
+  try {
+    return window.sessionStorage.getItem(OPS_TOKEN_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function setOpsToken(token: string): void {
+  try {
+    const clean = token.trim()
+    if (clean) window.sessionStorage.setItem(OPS_TOKEN_KEY, clean)
+    else window.sessionStorage.removeItem(OPS_TOKEN_KEY)
+  } catch {
+    // ignore storage errors in restricted contexts
+  }
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getOpsToken()
   const resp = await fetch(`${BASE_URL}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers ?? {}),
     },
   })
+  if (resp.status === 401) {
+    window.dispatchEvent(new CustomEvent('dlv:auth-required'))
+  }
   if (!resp.ok) {
     const body = await resp.json().catch(() => ({ detail: resp.statusText }))
     throw new Error(body.detail || `HTTP ${resp.status}`)

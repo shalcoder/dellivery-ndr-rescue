@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     worker_ndr_poll_interval_seconds: float = Field(default=60.0, ge=0.0, le=3600.0)
     worker_lock_timeout_seconds: int = Field(default=120, ge=10, le=3600)
     worker_max_attempts: int = Field(default=5, ge=1, le=20)
+    worker_heartbeat_stale_seconds: int = Field(default=180, ge=30, le=3600)
 
     cost_per_contact_inr: float = Field(default=1.80, ge=0.0)
     avg_rto_cost_inr: float = Field(default=175.0, ge=0.0)

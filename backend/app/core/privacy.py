@@ -6,6 +6,10 @@ import re
 PHONE_RE = re.compile(r"(?<!\d)(?:\+?91[\s\-]?)?([6-9]\d{9})(?!\d)")
 BEARER_RE = re.compile(r"(?i)(bearer\s+)[A-Za-z0-9\-._~+/]+=*")
 TMS_KEY_RE = re.compile(r"\btms_[A-Za-z0-9]{12,}\b")
+PROVIDER_KEY_RE = re.compile(
+    r"(?:\bAIza[0-9A-Za-z\-_]{20,}\b|\bAQ\.[0-9A-Za-z\-_]{20,}\b|\bvcp_[0-9A-Za-z]{16,}\b|\brnd_[0-9A-Za-z]{16,}\b|\bghp_[0-9A-Za-z]{20,}\b)"
+)
+PAYMENT_URL_RE = re.compile(r"(?i)https?://[^\s\"'<>]*(?:pay|upi|checkout|razorpay|cashfree)[^\s\"'<>]*")
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 
 # House/flat/plot numbers followed by street text before pincode/landmark
@@ -64,8 +68,16 @@ def mask_address(line1: str | None, city: str | None = None, pincode: str | None
 def scrub_secrets_and_phones(text: str) -> str:
     scrubbed = BEARER_RE.sub(r"\1[REDACTED_TOKEN]", text)
     scrubbed = TMS_KEY_RE.sub("[REDACTED_TMS_KEY]", scrubbed)
+    scrubbed = PROVIDER_KEY_RE.sub("[REDACTED_API_KEY]", scrubbed)
     scrubbed = PHONE_RE.sub(lambda m: f"******{m.group(1)[-4:]}", scrubbed)
     scrubbed = EMAIL_RE.sub("[REDACTED_EMAIL]", scrubbed)
+    return scrubbed
+
+
+def scrub_for_logs(text: str) -> str:
+    """Scrub secrets, phones, emails, and payment links from logs and error payloads."""
+    scrubbed = scrub_secrets_and_phones(text)
+    scrubbed = PAYMENT_URL_RE.sub("[REDACTED_PAYMENT_URL]", scrubbed)
     return scrubbed
 
 
@@ -83,7 +95,7 @@ def mask_text_for_llm(text: str) -> str:
 
 def redact_for_storage_log(text: str) -> str:
     """Produce a safe summary string suitable for structured logs."""
-    scrubbed = scrub_secrets_and_phones(text)
+    scrubbed = scrub_for_logs(text)
     scrubbed = ADDRESS_DETAIL_RE.sub("[REDACTED_ADDRESS]", scrubbed)
     return scrubbed[:120]
 

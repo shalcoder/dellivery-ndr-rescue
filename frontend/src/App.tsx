@@ -3,13 +3,14 @@ import {
   Activity,
   BarChart3,
   LayoutDashboard,
+  Lock,
   Menu,
   MessageSquare,
   Package,
   Settings,
   X,
 } from 'lucide-react'
-import { api } from '@/api'
+import { api, getOpsToken, setOpsToken } from '@/api'
 import { AnalyticsView } from '@/components/AnalyticsView'
 import { BrandMark } from '@/components/BrandMark'
 import { CommandCenterView } from '@/components/CommandCenterView'
@@ -55,6 +56,15 @@ export function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [authRequired, setAuthRequired] = useState(false)
+  const [tokenInput, setTokenInput] = useState('')
+  const [authNonce, setAuthNonce] = useState(0)
+
+  useEffect(() => {
+    const handler = () => setAuthRequired(true)
+    window.addEventListener('dlv:auth-required', handler)
+    return () => window.removeEventListener('dlv:auth-required', handler)
+  }, [])
 
   const onToast = useCallback((message: string, tone: 'info' | 'error' | 'success' = 'info') => {
     const id = Date.now()
@@ -236,10 +246,22 @@ export function App() {
               />
               {health?.rate_limiter_backend ?? 'database'} limiter · {health?.tms_rate_limit_rpm ?? 28} rpm
             </span>
+            <button
+              type="button"
+              onClick={() => {
+                setTokenInput(getOpsToken())
+                setAuthRequired(true)
+              }}
+              aria-label="Operator authentication"
+              title={getOpsToken() ? 'Operator token active (session)' : 'Set operator token'}
+              className="rounded-md border border-border bg-card p-1.5 text-muted-foreground hover:text-foreground"
+            >
+              <Lock className={`h-3.5 w-3.5 ${getOpsToken() ? 'text-emerald-600' : ''}`} />
+            </button>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1520px] flex-1 px-4 py-5 sm:px-6 lg:py-6">
+        <main key={authNonce} className="mx-auto w-full max-w-[1520px] flex-1 px-4 py-5 sm:px-6 lg:py-6">
           {view === 'command' && (
             <CommandCenterView
               onSelectShipment={openShipment}
@@ -282,6 +304,71 @@ export function App() {
           {view === 'settings' && <SettingsView health={health} />}
         </main>
       </div>
+
+      {authRequired && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[1px]" role="dialog" aria-modal="true" aria-labelledby="ops-auth-title">
+          <form
+            className="w-full max-w-sm space-y-4 rounded-xl border border-border bg-card p-5 shadow-xl"
+            onSubmit={(e) => {
+              e.preventDefault()
+              setOpsToken(tokenInput)
+              setAuthRequired(false)
+              setAuthNonce((n) => n + 1)
+              fetchHealth()
+              onToast(tokenInput.trim() ? 'Operator token saved for this session' : 'Operator token cleared', 'info')
+            }}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Lock className="h-4 w-4 text-teal-700" />
+                <h2 id="ops-auth-title" className="text-sm font-semibold text-foreground">
+                  Operator Authentication
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAuthRequired(false)}
+                aria-label="Close auth dialog"
+                className="rounded p-1 text-muted-foreground hover:bg-muted"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Enter the server&apos;s <code className="font-mono text-[11px]">OPS_API_TOKEN</code> to access protected operations routes. Stored only in <code className="font-mono text-[11px]">sessionStorage</code>.
+            </p>
+            <input
+              id="ops-api-token"
+              name="ops_api_token"
+              type="password"
+              value={tokenInput}
+              onChange={(e) => setTokenInput(e.target.value)}
+              placeholder="Paste operator bearer token"
+              autoFocus
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground outline-none focus:border-ring"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpsToken('')
+                  setTokenInput('')
+                  setAuthRequired(false)
+                }}
+                className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted"
+              >
+                Clear
+              </button>
+              <button
+                type="submit"
+                className="rounded-md bg-[#14171f] px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+              >
+                Unlock Console
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {toast && (
         <div className="fixed bottom-4 right-4 z-50" role="status" aria-live="polite">

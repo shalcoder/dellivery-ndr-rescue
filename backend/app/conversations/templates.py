@@ -304,3 +304,14 @@ def already_resolved_text(language: str, awb: str, outcome: str | None) -> str:
     if lg == "ta":
         return f"ஆர்டர் {awb} க்கான உங்கள் கோரிக்கை ஏற்கனவே முடிந்துவிட்டது ({label}). கூடுதல் உதவிக்கு எங்கள் செயல்பாட்டுக் குழுவைத் தொடர்பு கொள்ளவும்."
     return f"Your request for shipment {awb} is already completed ({label}). If you need further changes, please contact our operations desk."
+
+
+def human_handoff_text(language: str, awb: str) -> str:
+    lg = _lang(language)
+    if lg == "hi":
+        return f"मैं आपके ऑर्डर ({awb}) को हमारी ऑपरेशंस टीम को सौंप रहा हूँ। एक प्रतिनिधि जल्द ही आपसे संपर्क करेगा।"
+    if lg == "hinglish":
+        return f"Main aapka order ({awb}) hamari operations team ko hand over kar raha hoon. Ek team member jaldi aapse sampark karega."
+    if lg == "ta":
+        return f"உங்கள் ஆர்டர் ({awb}) எங்கள் செயல்பாட்டுக் குழுவிடம் ஒப்படைக்கப்பட்டுள்ளது. ஒரு பிரதிநிதி விரைவில் உங்களைத் தொடர்பு கொள்வார்."
+    return f"I have escalated shipment {awb} to our operations desk. A human team member will take over shortly."

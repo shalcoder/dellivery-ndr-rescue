@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import hmac
 import json
 import statistics
+import time
+from collections import deque
+from datetime import date, datetime, timezone
+from datetime import time as dt_time
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
@@ -32,13 +37,44 @@ from app.tms.schemas import TmsApiError, TmsNdrEvent
 router = APIRouter(prefix="/api", tags=["operations"])
 orchestrator = ConversationOrchestrator()
 
+_ops_rate_buckets: dict[str, deque[float]] = {}
+_OPS_MUTATION_RPM = 120
+
 
 def _verify_ops_auth(authorization: str | None = Header(default=None)) -> None:
+    """Fail-closed Bearer authentication for operations endpoints."""
     token = get_settings().ops_api_token.strip()
     if not token:
-        return
-    if not authorization or authorization != f"Bearer {token}":
-        raise HTTPException(status_code=401, detail="Invalid or missing operator token")
+        raise HTTPException(
+            status_code=401,
+            detail="Operations API token is not configured",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or missing operator token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    presented = authorization[7:].strip()
+    if not presented or not hmac.compare_digest(presented.encode("utf-8"), token.encode("utf-8")):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or missing operator token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+def _ops_mutation_rate_limit(request: Request) -> None:
+    client_ip = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    bucket = _ops_rate_buckets.setdefault(client_ip, deque())
+    cutoff = now - 60.0
+    while bucket and bucket[0] <= cutoff:
+        bucket.popleft()
+    if len(bucket) >= _OPS_MUTATION_RPM:
+        raise HTTPException(status_code=429, detail="Rate limit exceeded for operations mutation")
+    bucket.append(now)
 
 
 def _serialize_shipment(s: Shipment, latest_conv: Conversation | None = None) -> dict[str, Any]:
@@ -152,24 +188,54 @@ def health_check(db: Session = Depends(get_db)) -> dict[str, Any]:
     )
 
     outbox_pending: int | None = None
+    outbox_failed: int | None = None
+    outbox_dead_letter: int | None = None
     worker_last_heartbeat: str | None = None
+    worker_last_success: str | None = None
+    worker_status: str = "unknown"
+    worker_healthy: bool = False
     schema_ok = True
     if db_ok:
         try:
-            outbox_pending = (
-                db.scalar(
-                    select(func.count(OutboxJob.id)).where(OutboxJob.status == "pending")
-                )
-                or 0
+            status_counts = dict(
+                db.execute(select(OutboxJob.status, func.count(OutboxJob.id)).group_by(OutboxJob.status)).all()
             )
-            cursor = db.execute(
-                select(SyncCursor).where(SyncCursor.key == "worker_heartbeat")
-            ).scalar_one_or_none()
-            worker_last_heartbeat = cursor.value if cursor is not None else None
+            outbox_pending = int(status_counts.get("pending", 0))
+            outbox_failed = int(status_counts.get("failed", 0))
+            outbox_dead_letter = int(status_counts.get("dead_letter", 0))
+            cursors = dict(
+                db.execute(
+                    select(SyncCursor.key, SyncCursor.value).where(
+                        SyncCursor.key.in_(
+                            ("worker_heartbeat", "worker_last_success", "worker_status")
+                        )
+                    )
+                ).all()
+            )
+            worker_last_heartbeat = cursors.get("worker_heartbeat")
+            worker_last_success = cursors.get("worker_last_success")
+            worker_status = cursors.get("worker_status") or ("running" if worker_last_heartbeat else "not_started")
+            if worker_last_heartbeat:
+                try:
+                    hb_dt = datetime.fromisoformat(worker_last_heartbeat.replace("Z", "+00:00"))
+                    if hb_dt.tzinfo is None:
+                        hb_dt = hb_dt.replace(tzinfo=timezone.utc)
+                    age_s = (datetime.now(timezone.utc) - hb_dt).total_seconds()
+                    worker_healthy = age_s <= settings.worker_heartbeat_stale_seconds
+                    if not worker_healthy and worker_status == "running":
+                        worker_status = "stale"
+                except ValueError:
+                    worker_healthy = False
+                    worker_status = "unknown"
         except Exception:
             schema_ok = False
             outbox_pending = None
+            outbox_failed = None
+            outbox_dead_letter = None
             worker_last_heartbeat = None
+            worker_last_success = None
+            worker_status = "unknown"
+            worker_healthy = False
             try:
                 db.rollback()
             except Exception:
@@ -186,7 +252,12 @@ def health_check(db: Session = Depends(get_db)) -> dict[str, Any]:
         "today_ist": today_ist().isoformat(),
         "rate_limiter_backend": rate_limiter_backend,
         "outbox_pending": outbox_pending,
+        "outbox_failed": outbox_failed,
+        "outbox_dead_letter": outbox_dead_letter,
         "worker_last_heartbeat": worker_last_heartbeat,
+        "worker_last_success": worker_last_success,
+        "worker_status": worker_status,
+        "worker_healthy": worker_healthy,
     }
 
 
@@ -318,11 +389,42 @@ def list_shipments(
     brand: str | None = Query(default=None),
     state: str | None = Query(default=None),
     outcome: str | None = Query(default=None),
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     per_page: int = Query(default=25, ge=1, le=100),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    stmt = select(Shipment)
+    # Resolve the single latest conversation per AWB in SQL using a window function
+    # (portable across both SQLite 3.25+ and PostgreSQL).
+    ranked_convs = (
+        select(
+            Conversation.id.label("conv_id"),
+            Conversation.awb.label("conv_awb"),
+            Conversation.state.label("conv_state"),
+            func.row_number()
+            .over(
+                partition_by=Conversation.awb,
+                order_by=(Conversation.updated_at.desc(), Conversation.id.desc()),
+            )
+            .label("rn"),
+        )
+    ).subquery()
+
+    latest_conv_sq = (
+        select(
+            ranked_convs.c.conv_id,
+            ranked_convs.c.conv_awb,
+            ranked_convs.c.conv_state,
+        )
+        .where(ranked_convs.c.rn == 1)
+        .subquery()
+    )
+
+    stmt = select(Shipment, latest_conv_sq.c.conv_id).outerjoin(
+        latest_conv_sq, Shipment.awb == latest_conv_sq.c.conv_awb
+    )
+
     if search:
         like = f"%{search.strip()}%"
         stmt = stmt.where(
@@ -331,6 +433,7 @@ def list_shipments(
                 Shipment.brand.ilike(like),
                 Shipment.address_city.ilike(like),
                 Shipment.customer_name.ilike(like),
+                Shipment.customer_phone_masked.ilike(like),
             )
         )
     if reason_code:
@@ -339,25 +442,39 @@ def list_shipments(
         stmt = stmt.where(Shipment.brand == brand)
     if outcome:
         stmt = stmt.where(Shipment.outcome == outcome)
+    if state:
+        effective_state = func.coalesce(latest_conv_sq.c.conv_state, "UNCONTACTED")
+        stmt = stmt.where(effective_state == state.strip())
+
+    if date_from:
+        try:
+            d_from = date.fromisoformat(date_from.strip())
+            dt_from = datetime.combine(d_from, dt_time.min, tzinfo=timezone.utc)
+            stmt = stmt.where(func.coalesce(Shipment.attempted_at, Shipment.created_at) >= dt_from)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid date_from (expected YYYY-MM-DD)") from exc
+    if date_to:
+        try:
+            d_to = date.fromisoformat(date_to.strip())
+            dt_to = datetime.combine(d_to, dt_time.max, tzinfo=timezone.utc)
+            stmt = stmt.where(func.coalesce(Shipment.attempted_at, Shipment.created_at) <= dt_to)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid date_to (expected YYYY-MM-DD)") from exc
 
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.execute(
-        stmt.order_by(Shipment.updated_at.desc()).offset((page - 1) * per_page).limit(per_page)
-    ).scalars().all()
+        stmt.order_by(Shipment.updated_at.desc(), Shipment.id.desc())
+        .offset((page - 1) * per_page)
+        .limit(per_page)
+    ).all()
 
-    items: list[dict[str, Any]] = []
-    for s in rows:
-        latest_conv = db.execute(
-            select(Conversation)
-            .where(Conversation.awb == s.awb)
-            .order_by(Conversation.updated_at.desc())
-            .limit(1)
-        ).scalar_one_or_none()
-        if state:
-            cur_state = latest_conv.state if latest_conv else "UNCONTACTED"
-            if cur_state != state:
-                continue
-        items.append(_serialize_shipment(s, latest_conv))
+    conv_ids = [cid for _, cid in rows if cid is not None]
+    conv_map: dict[str, Conversation] = {}
+    if conv_ids:
+        convs = db.execute(select(Conversation).where(Conversation.id.in_(conv_ids))).scalars().all()
+        conv_map = {c.id: c for c in convs}
+
+    items = [_serialize_shipment(s, conv_map.get(cid) if cid else None) for s, cid in rows]
 
     # Filter options
     brands = [b for b in db.execute(select(Shipment.brand).distinct().order_by(Shipment.brand)).scalars().all()]
@@ -439,7 +556,7 @@ async def sync_shipment(awb: str, db: Session = Depends(get_db)) -> dict[str, An
     return {"synced": True, "awb": awb, "tms_status": latest.status}
 
 
-@router.post("/tms/poll", dependencies=[Depends(_verify_ops_auth)])
+@router.post("/tms/poll", dependencies=[Depends(_verify_ops_auth), Depends(_ops_mutation_rate_limit)])
 async def poll_tms(payload: PollTmsRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
     settings = get_settings()
     key = (payload.tms_api_key or "").strip() or settings.tms_api_key
@@ -460,7 +577,7 @@ async def poll_tms(payload: PollTmsRequest, db: Session = Depends(get_db)) -> di
     return result
 
 
-@router.post("/sandbox/seed", dependencies=[Depends(_verify_ops_auth)])
+@router.post("/sandbox/seed", dependencies=[Depends(_verify_ops_auth), Depends(_ops_mutation_rate_limit)])
 async def seed_sandbox_ndr(payload: SandboxSeedRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
     settings = get_settings()
     key = (payload.tms_api_key or "").strip() or settings.tms_api_key
@@ -545,7 +662,7 @@ async def send_customer_message(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.post("/conversations/{conversation_id}/reminder", dependencies=[Depends(_verify_ops_auth)])
+@router.post("/conversations/{conversation_id}/reminder", dependencies=[Depends(_verify_ops_auth), Depends(_ops_mutation_rate_limit)])
 def send_reminder(conversation_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         return orchestrator.send_reminder(db, conversation_id)
@@ -579,7 +696,7 @@ def release_conversation(
     return {"conversation_id": conv.id, "human_takeover": conv.human_takeover, "state": conv.state}
 
 
-@router.post("/conversations/{conversation_id}/ops-reply", dependencies=[Depends(_verify_ops_auth)])
+@router.post("/conversations/{conversation_id}/ops-reply", dependencies=[Depends(_verify_ops_auth), Depends(_ops_mutation_rate_limit)])
 def ops_reply(
     conversation_id: str,
     payload: OpsReplyRequest,
@@ -620,6 +737,45 @@ def receive_tms_webhook(payload: dict[str, Any], db: Session = Depends(get_db)) 
     upsert_shipment_from_tms(db, ndr=ndr)
     db.commit()
     return {"accepted": True, "awb": ndr.awb}
+
+
+@router.get("/ops/outbox", dependencies=[Depends(_verify_ops_auth)])
+def list_outbox_jobs(
+    status: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    counts = dict(
+        db.execute(select(OutboxJob.status, func.count(OutboxJob.id)).group_by(OutboxJob.status)).all()
+    )
+    stmt = select(OutboxJob)
+    if status:
+        stmt = stmt.where(OutboxJob.status == status.strip())
+    jobs = db.execute(stmt.order_by(OutboxJob.updated_at.desc(), OutboxJob.id.desc()).limit(limit)).scalars().all()
+    return {
+        "counts": counts,
+        "jobs": [
+            {
+                "id": j.id,
+                "job_type": j.job_type,
+                "dedupe_key": j.dedupe_key,
+                "awb": j.awb,
+                "conversation_id": j.conversation_id,
+                "tms_operation_id": j.tms_operation_id,
+                "status": j.status,
+                "attempts": j.attempts,
+                "max_attempts": j.max_attempts,
+                "available_at": j.available_at.isoformat() if j.available_at else None,
+                "locked_by": j.locked_by,
+                "last_error": j.last_error,
+                "correlation_id": j.correlation_id,
+                "created_at": j.created_at.isoformat() if j.created_at else None,
+                "updated_at": j.updated_at.isoformat() if j.updated_at else None,
+                "completed_at": j.completed_at.isoformat() if j.completed_at else None,
+            }
+            for j in jobs
+        ],
+    }
 
 
 @router.get("/ops/eval-report", dependencies=[Depends(_verify_ops_auth)])

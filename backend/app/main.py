@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,10 +16,25 @@ from app.db.session import get_engine, init_db
 logger = get_logger("app.main")
 
 
+def validate_production_config(settings: Any) -> None:
+    """Fail fast in production when operations auth credentials are missing or weak."""
+    if not getattr(settings, "is_production", False):
+        return
+    ops_token = (getattr(settings, "ops_api_token", "") or "").strip()
+    if not ops_token or len(ops_token) < 16:
+        raise RuntimeError(
+            "OPS_API_TOKEN must be set to a non-whitespace secret of at least 16 characters in production"
+        )
+    secret_key = (getattr(settings, "secret_key", "") or "").strip()
+    if not secret_key or secret_key == "dev-only-change-in-production-dellivery-ndr-key":
+        logger.warning("insecure_default_secret_key_in_production")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_logging(settings.log_level)
+    validate_production_config(settings)
     if get_engine().dialect.name != "postgresql":
         init_db()
     logger.info(
@@ -45,8 +61,8 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Correlation-Id", "Idempotency-Key"],
     )
 
     app.include_router(eval_router)

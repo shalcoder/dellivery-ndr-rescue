@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import random
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -27,8 +28,10 @@ OUTCOME_BY_ACTION: dict[str, str] = {
 }
 
 
-def _backoff_seconds(attempts: int) -> int:
-    return min(300, 5 * (2 ** max(1, attempts)))
+def _backoff_seconds(attempts: int) -> float:
+    base = min(300.0, 5.0 * (2 ** max(1, attempts)))
+    jitter = random.uniform(0.0, min(base * 0.25, 15.0))
+    return round(base + jitter, 2)
 
 
 def enqueue_tms_write_job(
@@ -474,7 +477,7 @@ async def process_outbox_job(
                 conversation_id=job.conversation_id,
                 source="system",
                 event_type="WORKER_OUTBOX_COMPLETED",
-                detail=f"action={action_type} op={op.status}",
+                detail=f"action={action_type} op_id={op.id} status={op.status} idem={op.idempotency_key[:16]}",
                 occurred_at=now,
             )
         )

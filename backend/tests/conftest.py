@@ -242,18 +242,21 @@ def db_session(tmp_path: Path) -> Generator[Session, None, None]:
         session.close()
 
 
+TEST_OPS_TOKEN = "test-ops-token-strong-012345"
+
+
 @pytest.fixture()
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient, None, None]:
     db_file = tmp_path / "api_test.db"
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
     monkeypatch.setenv("APP_ENV", "test")
     monkeypatch.setenv("ENABLE_EVAL_ENDPOINTS", "true")
-    monkeypatch.setenv("OPS_API_TOKEN", "")
+    monkeypatch.setenv("OPS_API_TOKEN", TEST_OPS_TOKEN)
     get_settings.cache_clear()
     engine = configure_database(f"sqlite:///{db_file}")
     init_db(engine)
     app = create_app()
-    with TestClient(app) as tc:
+    with TestClient(app, headers={"Authorization": f"Bearer {TEST_OPS_TOKEN}"}) as tc:
         yield tc
     get_settings.cache_clear()
 
