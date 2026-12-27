@@ -94,3 +94,167 @@
 .ops-scroll::-webkit-scrollbar-thumb:hover {
   background: #a3a39a;
 }
+
+/* Enterprise Control Tower motion system (zero heavy deps, honors reduced-motion) */
+@keyframes dlv-route-in {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes dlv-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes dlv-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes dlv-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dlv-shimmer-sweep {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+@keyframes dlv-progress-sweep {
+  0% {
+    transform: translateX(-100%) scaleX(0.35);
+    opacity: 0.9;
+  }
+  55% {
+    transform: translateX(35%) scaleX(0.65);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(130%) scaleX(0.25);
+    opacity: 0;
+  }
+}
+
+@keyframes dlv-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes dlv-pulse-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.65;
+  }
+  70%, 100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+.dlv-route-enter {
+  animation: dlv-route-in 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dlv-toast-enter {
+  animation: dlv-toast-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.dlv-modal-enter {
+  animation: dlv-modal-in 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.dlv-backdrop-enter {
+  animation: dlv-fade-in 160ms ease-out both;
+}
+
+.dlv-shimmer {
+  background: linear-gradient(90deg, #f0f0ec 25%, #e6e6e0 50%, #f0f0ec 75%);
+  background-size: 200% 100%;
+  animation: dlv-shimmer-sweep 1.35s ease-in-out infinite;
+}
+
+.dlv-progress-bar {
+  animation: dlv-progress-sweep 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: left center;
+}
+
+.dlv-orbit-ring {
+  animation: dlv-orbit 1.15s linear infinite;
+}
+
+.dlv-pulse-dot {
+  position: relative;
+}
+.dlv-pulse-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: dlv-pulse-ring 2s ease-out infinite;
+}
+
+.dlv-card-lift {
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 160ms ease,
+    border-color 160ms ease;
+}
+.dlv-card-lift:hover {
+  transform: translateY(-1px);
+  border-color: #d4d4cd;
+  box-shadow: 0 4px 12px -4px rgba(20, 23, 31, 0.08);
+}
+
+.dlv-splash {
+  transition: opacity 280ms ease, transform 280ms ease;
+}
+.dlv-splash-exit {
+  opacity: 0;
+  transform: scale(1.015);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dlv-route-enter,
+  .dlv-toast-enter,
+  .dlv-modal-enter,
+  .dlv-backdrop-enter,
+  .dlv-shimmer,
+  .dlv-progress-bar,
+  .dlv-orbit-ring,
+  .dlv-pulse-dot::after {
+    animation: none !important;
+  }
+  .dlv-card-lift,
+  .dlv-splash {
+    transition: none !important;
+  }
+}
